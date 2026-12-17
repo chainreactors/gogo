@@ -3,7 +3,6 @@ package engine
 import (
 	"github.com/chainreactors/fingers/common"
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 )
 
 var (
@@ -25,10 +24,10 @@ func SocketFingerScan(opt *RunnerOption, result *Result) {
 	}
 	tcpsender := func(sendData []byte) ([]byte, bool) {
 		target := result.GetTarget()
-		logs.Log.Debugf("active detect: %s, data: %q", target, sendData)
-		conn, err := NewSocketWithDialer(TCP, target, opt.Delay, opt.ProxyDialTimeout)
+		opt.GetLogger().Debugf("active detect: %s, data: %q", target, sendData)
+		conn, err := NewSocketWithDialer(TCP, target, opt.Delay, opt.SocketDialTimeout())
 		if err != nil {
-			logs.Log.Debugf("active detect %s error, %s", target, err.Error())
+			opt.GetLogger().Debugf("active detect %s error, %s", target, err.Error())
 			return nil, false
 		}
 		defer conn.Close()

@@ -2,7 +2,6 @@ package engine
 
 import (
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils/encode"
 	"github.com/chainreactors/utils/httputils"
 )
@@ -15,15 +14,15 @@ func FaviconScan(opt *RunnerOption, result *Result) {
 	url := result.GetURL() + "/favicon.ico"
 	resp, err := conn.Get(url)
 	if err != nil {
-		logs.Log.Debugf("request favicon %s %s", url, err.Error())
+		opt.GetLogger().Debugf("request favicon %s %s", url, err.Error())
 		return
 	}
-	logs.Log.Debugf("request favicon %s %d", url, resp.StatusCode)
+	opt.GetLogger().Debugf("request favicon %s %d", url, resp.StatusCode)
 	if resp.StatusCode == 200 {
 		body := httputils.ReadBody(resp)
 		md5h := encode.Md5Hash(body)
 		mmh3h := encode.Mmh3Hash32(body)
-		logs.Log.Debugf("%s favicon %s %s", url, md5h, mmh3h)
+		opt.GetLogger().Debugf("%s favicon %s %s", url, md5h, mmh3h)
 		frame := FingerEngine.Favicons.HashMatch(md5h, mmh3h)
 		if frame != nil {
 			result.AddFramework(frame)

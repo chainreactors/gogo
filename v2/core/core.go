@@ -13,13 +13,36 @@ import (
 	"github.com/chainreactors/fingers/common"
 	"github.com/chainreactors/gogo/v2/engine"
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils"
 	"github.com/panjf2000/ants/v2"
 )
 
+func recordAlive(config *Config) {
+	atomic.AddInt32(&Opt.AliveSum, 1)
+	if config != nil {
+		config.RecordAlive()
+	}
+}
+
+func loadAliveSum(config *Config) int32 {
+	if stats := config.EffectiveStats(); stats != nil {
+		return stats.LoadAlive()
+	}
+	return atomic.LoadInt32(&Opt.AliveSum)
+}
+
+func loadRunSum(config *Config) int32 {
+	if stats := config.EffectiveStats(); stats != nil {
+		return stats.LoadRun()
+	}
+	return atomic.LoadInt32(&engine.RunSum)
+}
+
 func drainWithContext(ctx context.Context, ch <-chan targetConfig, fn func(targetConfig)) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -50,7 +73,6 @@ func (tc *targetConfig) NewResult() *Result {
 	if tc.fingers != nil {
 		result.Frameworks = tc.fingers
 	}
-
 	//if plugin.RunOpt.SuffixStr != "" && !strings.HasPrefix(plugin.RunOpt.SuffixStr, "/") {
 	//	result.Uri = "/" + plugin.RunOpt.SuffixStr
 	//}
@@ -59,12 +81,14 @@ func (tc *targetConfig) NewResult() *Result {
 
 // 直接扫描
 func DefaultMod(targets interface{}, config Config) {
+	logger := config.GetLogger()
 	// 输出预估时间
-	logs.Log.Importantf("Default Scan is expected to take %d seconds", guessTime(targets, len(config.PortList), config.Threads))
+	logger.Importantf("Default Scan is expected to take %d seconds", guessTime(targets, len(config.PortList), config.Threads))
 	var wgs sync.WaitGroup
 	targetGen := NewTargetGenerator(config)
 	targetCh := targetGen.generatorDispatch(targets, config.PortList)
 	ctx := config.Context()
+	pluginDebug := (config.RunnerOpt != nil && config.RunnerOpt.PluginDebug) || (!config.Embedded && Opt.PluginDebug)
 	scanPool, _ := ants.NewPoolWithFunc(config.Threads, func(i interface{}) {
 		defer wgs.Done()
 		if ctx.Err() != nil {
@@ -74,7 +98,7 @@ func DefaultMod(targets interface{}, config Config) {
 		result := tc.NewResult()
 		engine.Dispatch(config.RunnerOpt, result)
 		if result.Open {
-			atomic.AddInt32(&Opt.AliveSum, 1)
+			recordAlive(&config)
 			if config.ResultCallback != nil {
 				config.ResultCallback(result)
 			}
@@ -85,22 +109,22 @@ func DefaultMod(targets interface{}, config Config) {
 			}
 
 			if result.Filtered {
-				logs.Log.Debug("[filtered] " + output(result, config.Outputf, config.OutputDelimiter))
+				logger.Debug("[filtered] " + output(result, config.Outputf, config.OutputDelimiter))
 			} else {
-				logs.Log.Console(output(result, config.Outputf, config.OutputDelimiter))
+				logger.Console(output(result, config.Outputf, config.OutputDelimiter))
 			}
 			// 文件输出
 			if config.File != nil {
 				if !config.File.IsInitialized() {
-					logs.Log.Important("init file: " + config.File.GetFilename())
+					logger.Important("init file: " + config.File.GetFilename())
 				}
 				config.File.WriteString(output(result, config.FileOutputf, config.OutputDelimiter))
 			}
 		} else if result.Error != "" {
-			logs.Log.Debugf("%s stat: %s, errmsg: %s", result.GetTarget(), PortStat[result.ErrStat], result.Error)
+			logger.Debugf("%s stat: %s, errmsg: %s", result.GetTarget(), PortStat[result.ErrStat], result.Error)
 		}
 	}, ants.WithPanicHandler(func(err interface{}) {
-		if Opt.PluginDebug == true {
+		if pluginDebug {
 			debug.PrintStack()
 		}
 	}))
@@ -111,19 +135,23 @@ func DefaultMod(targets interface{}, config Config) {
 		_ = scanPool.Invoke(t)
 	})
 	wgs.Wait()
+	if ctx.Err() != nil {
+		config.SyncFile()
+	}
 }
 
 func SmartMod(target *utils.CIDR, config *Config) {
 	if config.Context().Err() != nil {
 		return
 	}
+	logger := config.GetLogger()
 	// 初始化mask
 	var mask int
 	switch config.Mod {
 	case SUPERSMART, SUPERSMARTB:
 		// sc, ss
 		if target.Mask > 16 {
-			logs.Log.Error(target.String() + " is less than B class, skipped")
+			logger.Error(target.String() + " is less than B class, skipped")
 		}
 		mask = 16
 		if config.PortProbe == Default {
@@ -132,7 +160,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 	default:
 		// s
 		if target.Mask > 24 {
-			logs.Log.Error(target.String() + " is less than C class, skipped")
+			logger.Error(target.String() + " is less than C class, skipped")
 			return
 		}
 		mask = 24
@@ -141,7 +169,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 		}
 	}
 	spended := guessSmartTime(target, *config)
-	logs.Log.Importantf("Spraying %s with %s, Estimated to take %d seconds", target, config.Mod, spended)
+	logger.Importantf("Spraying %s with %s, Estimated to take %d seconds", target, config.Mod, spended)
 	var wg sync.WaitGroup
 
 	//var ipChannel chan string
@@ -153,7 +181,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 	if config.IsBSmart() {
 		probeconfig += ", Smart IP probes: " + fmt.Sprintf("%v", config.IpProbeList)
 	}
-	logs.Log.Important(probeconfig)
+	logger.Important(probeconfig)
 
 	tcChannel := targetGen.smartGenerator(target, config.PortProbeList, config.Mod)
 
@@ -169,10 +197,10 @@ func SmartMod(target *utils.CIDR, config *Config) {
 		engine.Dispatch(config.RunnerOpt, result)
 
 		if result.Open {
-			logs.Log.Debug("cidr scan , " + result.String())
-			cidrAlived(result.Ip, temp, mask)
+			logger.Debug("cidr scan , " + result.String())
+			cidrAlived(config, result.Ip, temp, mask)
 		} else if result.Error != "" {
-			logs.Log.Debugf("%s stat: %s, errmsg: %s", result.GetTarget(), PortStat[result.ErrStat], result.Error)
+			logger.Debugf("%s stat: %s, errmsg: %s", result.GetTarget(), PortStat[result.ErrStat], result.Error)
 		}
 	})
 	defer scanPool.Release()
@@ -181,6 +209,9 @@ func SmartMod(target *utils.CIDR, config *Config) {
 		_ = scanPool.Invoke(t)
 	})
 	wg.Wait()
+	if ctx.Err() != nil {
+		config.SyncFile()
+	}
 
 	var iplist utils.CIDRs
 	temp.Range(func(ip, _ interface{}) bool {
@@ -195,7 +226,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 		return
 	}
 
-	logs.Log.Importantf("Smart scan: %s finished, found %d alive cidrs", target, len(iplist))
+	logger.Importantf("Smart scan: %s finished, found %d alive cidrs", target, len(iplist))
 	if config.IsBSmart() {
 		WriteSmartResult(config.SmartBFile, target.String(), iplist.Strings())
 	}
@@ -211,16 +242,17 @@ func SmartMod(target *utils.CIDR, config *Config) {
 }
 
 func AliveMod(targets interface{}, config Config) {
+	logger := config.GetLogger()
 	if !Win && !Root {
 		// linux的普通用户无权限使用icmp或arp扫描
-		logs.Log.Warn("must be *unix's root, skipped ping/arp spray")
+		logger.Warn("must be *unix's root, skipped ping/arp spray")
 		DefaultMod(targets, config)
 		return
 	}
 
 	var wgs sync.WaitGroup
 	ctx := config.Context()
-	logs.Log.Importantf("Alived spray task is expected to take %d seconds",
+	logger.Importantf("Alived spray task is expected to take %d seconds",
 		guessTime(targets, len(config.AliveSprayMod), config.Threads))
 	targetGen := NewTargetGenerator(config)
 	alivedmap := targetGen.ipGenerator.alivedMap
@@ -239,6 +271,9 @@ func AliveMod(targets interface{}, config Config) {
 		_ = scanPool.Invoke(t)
 	})
 	wgs.Wait()
+	if ctx.Err() != nil {
+		config.SyncFile()
+	}
 
 	var iplist []string
 	alivedmap.Range(func(ip, _ interface{}) bool {
@@ -247,10 +282,10 @@ func AliveMod(targets interface{}, config Config) {
 	})
 
 	if len(iplist) == 0 {
-		logs.Log.Important("not found any alived ip")
+		logger.Important("not found any alived ip")
 		return
 	}
-	logs.Log.Importantf("found %d alived ips", len(iplist))
+	logger.Importantf("found %d alived ips", len(iplist))
 	if config.AliveFile != nil {
 		WriteSmartResult(config.AliveFile, "alive", iplist)
 	}
@@ -266,20 +301,21 @@ func aliveScan(opt *RunnerOption, tc targetConfig, temp *sync.Map) {
 	engine.Dispatch(opt, result)
 
 	if result.Open {
-		logs.Log.Debug("alive scan, " + result.String())
+		opt.GetLogger().Debug("alive scan, " + result.String())
 		temp.Store(result.Ip, true)
 		atomic.AddInt32(&Opt.AliveSum, 1)
+		opt.RecordAlive()
 	}
 }
 
-func cidrAlived(ip string, temp *sync.Map, mask int) {
+func cidrAlived(config *Config, ip string, temp *sync.Map, mask int) {
 	i := net.ParseIP(ip)
 	alivecidr := i.Mask(net.CIDRMask(mask, 32)).String()
 	_, ok := temp.Load(alivecidr)
 	if !ok {
 		temp.Store(alivecidr, 1)
-		logs.Log.Importantf("Found %s/%d", ip, mask)
-		atomic.AddInt32(&Opt.AliveSum, 1)
+		config.GetLogger().Importantf("Found %s/%d", ip, mask)
+		recordAlive(config)
 	}
 }
 
@@ -296,6 +332,7 @@ func createDefaultScan(config Config) {
 }
 
 func createDeclineScan(cidrs utils.CIDRs, config Config) {
+	logger := config.GetLogger()
 	// 启发式扫描逐步降级,从喷洒B段到喷洒C段到默认扫描
 	if config.Mod == SUPERSMART {
 		// 如果port数量为1, 直接扫描的耗时小于启发式
@@ -303,7 +340,7 @@ func createDeclineScan(cidrs utils.CIDRs, config Config) {
 		// 因此, 如果post数量小于等于2, 则直接使用defaultScan
 		config.Mod = SMART
 		if len(config.PortList) <= 3 {
-			logs.Log.Important("ports less than 3, skipped smart scan.")
+			logger.Important("ports less than 3, skipped smart scan.")
 			if config.HasAlivedScan() {
 				AliveMod(config.CIDRs, config)
 			} else {
@@ -311,21 +348,21 @@ func createDeclineScan(cidrs utils.CIDRs, config Config) {
 			}
 		} else {
 			spended := guessSmartTime(cidrs[0], config)
-			logs.Log.Importantf("Every smartscan subtask is expected to take %d seconds, total found %d B Class CIDRs about %d s", spended, len(cidrs), spended*len(cidrs))
+			logger.Importantf("Every smartscan subtask is expected to take %d seconds, total found %d B Class CIDRs about %d s", spended, len(cidrs), spended*len(cidrs))
 			for _, ip := range cidrs {
 				if config.Context().Err() != nil {
 					return
 				}
-				tmpalive := atomic.LoadInt32(&Opt.AliveSum)
+				tmpalive := loadAliveSum(&config)
 				SmartMod(ip, &config)
-				logs.Log.Importantf("Found %d assets from CIDR %s", atomic.LoadInt32(&Opt.AliveSum)-tmpalive, ip)
+				logger.Importantf("Found %d assets from CIDR %s", loadAliveSum(&config)-tmpalive, ip)
 				config.SyncFile()
 			}
 		}
 	} else if config.Mod == SUPERSMARTB {
 		config.Mod = SUPERSMARTC
 		spended := guessSmartTime(cidrs[0], config)
-		logs.Log.Importantf("Every smartscan subtask is expected to take %d seconds, total found %d B Class CIDRs about %d s", spended, len(cidrs), spended*len(cidrs))
+		logger.Importantf("Every smartscan subtask is expected to take %d seconds, total found %d B Class CIDRs about %d s", spended, len(cidrs), spended*len(cidrs))
 
 		for _, ip := range cidrs {
 			if config.Context().Err() != nil {

@@ -9,7 +9,7 @@ require (
 	github.com/chainreactors/fingers v1.2.2-0.20260714063144-070758342f45
 	github.com/chainreactors/logs v0.0.0-20260624034259-9aaea4aa52cc
 	github.com/chainreactors/neutron v0.1.1-0.20260714062907-716c6b167cb6
-	github.com/chainreactors/proxyclient v1.1.1-0.20260714062913-bce898a8f790
+	github.com/chainreactors/proxyclient v1.1.1-0.20261217194719-f8af52121841
 	github.com/chainreactors/rem v0.3.0
 	github.com/chainreactors/utils v0.0.0-20260711153742-f3d210a5fa9d
 	github.com/jessevdk/go-flags v1.6.1

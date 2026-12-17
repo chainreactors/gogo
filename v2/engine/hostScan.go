@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils/parsers"
 )
 
@@ -28,7 +27,7 @@ func hostScan(opt *RunnerOption, result *Result) {
 		if err != nil {
 			continue
 		}
-		logs.Log.Debugf("request host %s, %d for %s", url, resp.StatusCode, host)
+		opt.GetLogger().Debugf("request host %s, %d for %s", url, resp.StatusCode, host)
 		if strings.HasPrefix(strconv.Itoa(resp.StatusCode), "40") {
 			continue
 		}

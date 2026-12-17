@@ -68,6 +68,14 @@ func LoadFinger(fileutils []string) error {
 	return nil
 }
 
+func LoadPortPreset() (*utils.PortPreset, error) {
+	var ports []*utils.PortConfig
+	if err := yaml.Unmarshal(LoadConfig("port"), &ports); err != nil {
+		return nil, err
+	}
+	return utils.NewPortPreset(ports), nil
+}
+
 func LoadPortConfig(portConfig string) error {
 	var ports []*utils.PortConfig
 	var err error
@@ -89,6 +97,21 @@ func LoadPortConfig(portConfig string) error {
 
 	utils.PrePort = utils.NewPortPreset(ports)
 	return nil
+}
+
+func LoadExtractorMap() (map[string][]*parsers.Extractor, error) {
+	var extracted []*parsers.Extractor
+	if err := yaml.Unmarshal(LoadConfig("extract"), &extracted); err != nil {
+		return nil, err
+	}
+	res := make(map[string][]*parsers.Extractor)
+	for _, extract := range extracted {
+		res[extract.Name] = []*parsers.Extractor{extract}
+		for _, tag := range extract.Tags {
+			res[tag] = append(res[tag], extract)
+		}
+	}
+	return res, nil
 }
 
 func LoadExtractor() error {

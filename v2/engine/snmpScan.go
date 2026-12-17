@@ -13,9 +13,10 @@ var snmpPublicData = encode.HexDecode("302902010104067075626c6963a01c02049acb044
 
 func SNMPScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	result.Port = "161"
-	conn, err := pkg.NewSocketWithDialer("udp", result.GetTarget(), opt.Delay, opt.ProxyDialTimeout)
+	conn, err := pkg.NewSocketWithDialer("udp", result.GetTarget(), opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
 		result.Error = err.Error()
+		opt.RecordDialError(err)
 		return
 	}
 	data, err := conn.Request(snmpPublicData, 4096)

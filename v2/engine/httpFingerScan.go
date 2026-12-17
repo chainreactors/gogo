@@ -9,7 +9,6 @@ import (
 
 	"github.com/chainreactors/fingers/common"
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils/httputils"
 )
 
@@ -26,12 +25,12 @@ func (g *GogoRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) 
 	conn := g.result.GetHttpConnWithOpt(g.opt.Delay, g.opt)
 
 	// 使用原始请求，保留所有 headers、method、body 等信息
-	logs.Log.Debugf("Active detect: %s %s", req.Method, req.URL.String())
+	g.opt.GetLogger().Debugf("Active detect: %s %s", req.Method, req.URL.String())
 
 	// 直接使用 conn.Do 发送原始请求
 	httpResp, err := conn.Do(req)
 	if err != nil {
-		logs.Log.Debugf("Request failed: %v", err)
+		g.opt.GetLogger().Debugf("Request failed: %v", err)
 		return nil, err
 	}
 

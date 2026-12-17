@@ -25,16 +25,18 @@ func WriteSmartResult(file *fileutils.File, target string, ips []string) {
 	}
 }
 
-func newFile(filename string, compress bool) (*fileutils.File, error) {
+func newFile(filename string, compress bool, key []byte) (*fileutils.File, error) {
 	file, err := fileutils.NewFile(filename, fileutils.ModeAppend, compress, false)
 	if err != nil {
 		return nil, err
 	}
 
 	var cursor int
+	encKey := make([]byte, len(key))
+	copy(encKey, key)
 
 	file.Encoder = func(i []byte) []byte {
-		bs := encode.XorEncode(encode.MustDeflateCompress(i), fileutils.Key, cursor)
+		bs := encode.XorEncode(encode.MustDeflateCompress(i), encKey, cursor)
 		cursor += len(bs)
 		return bs
 	}
@@ -55,8 +57,6 @@ func getAutoFilename(config *Config, outtype string) string {
 	basename = fmt.Sprintf("%s_%s_%s_%s", target, ports, config.Mod, outtype)
 	return basename
 }
-
-var fileint = 1
 
 func GetFilename(config *Config, name string) string {
 	var basename string
@@ -90,8 +90,9 @@ func GetFilename(config *Config, name string) string {
 		return basename
 	}
 
-	for fileutils.IsExist(basename + iutils.ToString(fileint)) {
-		fileint++
+	fileIdx := 1
+	for fileutils.IsExist(basename + iutils.ToString(fileIdx)) {
+		fileIdx++
 	}
-	return basename + iutils.ToString(fileint)
+	return basename + iutils.ToString(fileIdx)
 }

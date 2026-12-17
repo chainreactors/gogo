@@ -68,10 +68,15 @@ func (w *Workflow) PrepareConfig(rconfig Config) *Config {
 		OutputDelimiter: rconfig.OutputDelimiter,
 		Tee:             rconfig.Tee,
 		Compress:        rconfig.Compress,
-		Filters:         rconfig.Filters,
-		FilterOr:        rconfig.FilterOr,
-		OutputFilters:   rconfig.OutputFilters,
-		ResultCallback:  rconfig.ResultCallback,
+		Filters:           rconfig.Filters,
+		FilterOr:          rconfig.FilterOr,
+		OutputFilters:     rconfig.OutputFilters,
+		ResultCallback:    rconfig.ResultCallback,
+		DisableSignalHook: rconfig.DisableSignalHook,
+		Embedded:          rconfig.Embedded,
+		Key:               rconfig.Key,
+		Logger:            rconfig.Logger,
+		Stats:             rconfig.Stats,
 	}
 
 	if rconfig.FilePath != "" {

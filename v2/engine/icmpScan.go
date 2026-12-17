@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 )
 
 const (
@@ -67,7 +66,7 @@ func ICMPScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	msg[2] = byte(check >> 8)
 	msg[3] = byte(check & 255)
 
-	logs.Log.Debug("request icmp " + result.GetTarget())
+	opt.GetLogger().Debug("request icmp " + result.GetTarget())
 	result.ErrStat = 7
 	_, err = conn.Write(msg[0:length])
 	if err != nil {
@@ -82,7 +81,7 @@ func ICMPScan(opt *pkg.RunnerOption, result *pkg.Result) {
 		return
 	}
 
-	logs.Log.Debugf(" %q", receive[:n])
+	opt.GetLogger().Debugf(" %q", receive[:n])
 	if receive[echoReplyHeadLen+4] != msg[4] || receive[echoReplyHeadLen+5] != msg[5] || receive[echoReplyHeadLen+6] != msg[6] || receive[echoReplyHeadLen+7] != msg[7] || receive[echoReplyHeadLen] == 11 {
 		return
 	}

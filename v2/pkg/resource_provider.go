@@ -1,6 +1,10 @@
 package pkg
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/chainreactors/utils"
+)
 
 // ResourceProvider supplies template/config bytes by logical name.
 type ResourceProvider func(string) []byte
@@ -10,11 +14,20 @@ var resourceProvider struct {
 	fn ResourceProvider
 }
 
+var defaultResources struct {
+	sync.Mutex
+	loaded bool
+}
+
 // SetResourceProvider installs an external template/config provider.
 func SetResourceProvider(provider ResourceProvider) {
 	resourceProvider.Lock()
-	defer resourceProvider.Unlock()
 	resourceProvider.fn = provider
+	resourceProvider.Unlock()
+
+	defaultResources.Lock()
+	defaultResources.loaded = false
+	defaultResources.Unlock()
 }
 
 // ResetResourceProvider removes the external template/config provider.
@@ -51,6 +64,11 @@ func LoadResources() error {
 }
 
 func defaultLoadResources() error {
+	defaultResources.Lock()
+	defer defaultResources.Unlock()
+	if defaultResources.loaded && utils.PrePort != nil && FingerEngine != nil {
+		return nil
+	}
 	if err := LoadPortConfig(""); err != nil {
 		return err
 	}
@@ -60,6 +78,7 @@ func defaultLoadResources() error {
 	if err := LoadExtractor(); err != nil {
 		return err
 	}
+	defaultResources.loaded = true
 	return nil
 }
 

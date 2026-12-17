@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 
 	"github.com/chainreactors/gogo/v2/pkg"
 	"github.com/chainreactors/logs"
@@ -14,10 +15,27 @@ import (
 )
 
 type RunOptions struct {
-	Output     io.Writer
-	BeforeInit func() error
-	AfterInit  func() error
-	OnResult   func(*parsers.GOGOResult)
+	Output           io.Writer
+	BeforeInit       func() error
+	AfterInit        func() error
+	OnResult         func(*parsers.GOGOResult)
+	EnableSignalHook bool
+	EnableLogFile    bool
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func newSyncWriter(w io.Writer) *syncWriter {
+	return &syncWriter{w: w}
+}
+
+func (sw *syncWriter) Write(p []byte) (int, error) {
+	sw.mu.Lock()
+	defer sw.mu.Unlock()
+	return sw.w.Write(p)
 }
 
 func Help() string {
@@ -34,15 +52,29 @@ func RunWithArgs(ctx context.Context, args []string, opts RunOptions) error {
 		ctx = context.Background()
 	}
 	var runner Runner
+	standalone := opts.EnableSignalHook || opts.EnableLogFile
+	runner.embedded = !standalone
+	runner.DisableSignalHook = !opts.EnableSignalHook
+	runner.DisableLogFile = !opts.EnableLogFile
 
 	output := opts.Output
 	if output == nil {
 		output = os.Stdout
 	}
-	if opts.Output != nil {
+	safeOutput := newSyncWriter(output)
+	runner.out = safeOutput
+	runner.ctx = ctx
+
+	if runner.embedded {
+		logger := logs.NewLogger(logs.WarnLevel)
+		logger.SetOutput(safeOutput)
+		runner.logger = logger
+	} else if opts.Output != nil {
 		oldLog := logs.Log
-		logs.Log = logs.NewLogger(oldLog.Level)
-		logs.Log.SetOutput(output)
+		logger := logs.NewLogger(oldLog.Level)
+		logger.SetOutput(safeOutput)
+		logs.Log = logger
+		runner.logger = logger
 		defer func() {
 			logs.Log = oldLog
 		}()
@@ -52,10 +84,21 @@ func RunWithArgs(ctx context.Context, args []string, opts RunOptions) error {
 	parser.Usage = Usage()
 	if _, err := parser.ParseArgs(args); err != nil {
 		if flagsErr, ok := err.(*flags.Error); ok && flagsErr.Type == flags.ErrHelp {
-			fmt.Fprintln(output, err.Error())
+			fmt.Fprintln(safeOutput, err.Error())
 			return nil
 		}
 		return err
+	}
+
+	if runner.Quiet && runner.logger != nil {
+		runner.logger.SetQuiet(true)
+	}
+
+	if opts.BeforeInit != nil {
+		if err := opts.BeforeInit(); err != nil {
+			runner.getLogger().Error(err.Error())
+			return err
+		}
 	}
 
 	ok, err := runner.Prepare()
@@ -65,27 +108,22 @@ func RunWithArgs(ctx context.Context, args []string, opts RunOptions) error {
 	if !ok {
 		return nil
 	}
-	logs.Log.SetOutput(output)
+	logger := runner.getLogger()
+	logger.SetOutput(safeOutput)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	default:
 	}
-	logs.Log.Important(Banner())
-	if opts.BeforeInit != nil {
-		if err := opts.BeforeInit(); err != nil {
-			logs.Log.Error(err.Error())
-			return err
-		}
-	}
+	logger.Important(Banner())
 	err = runner.Init()
 	if err != nil {
-		logs.Log.Error(err.Error())
+		logger.Error(err.Error())
 		return err
 	}
 	if opts.AfterInit != nil {
 		if err := opts.AfterInit(); err != nil {
-			logs.Log.Error(err.Error())
+			logger.Error(err.Error())
 			return err
 		}
 	}
@@ -101,13 +139,21 @@ func RunWithArgs(ctx context.Context, args []string, opts RunOptions) error {
 		}
 	}
 	runner.Config.Ctx = ctx
+	if runner.Config.RunnerOpt != nil {
+		runner.Config.RunnerOpt.Ctx = ctx
+	}
 	if err := runner.Run(); err != nil {
 		return err
 	}
-	if runner.Debug {
-		logs.Log.Close(false)
-	} else {
-		logs.Log.Close(true)
+	if !runner.DisableLogFile {
+		if runner.Debug {
+			logger.Close(false)
+		} else {
+			logger.Close(true)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return nil
 }

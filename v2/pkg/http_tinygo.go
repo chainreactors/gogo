@@ -29,12 +29,22 @@ var (
 	errStopRedirect  = errors.New("stop redirect")
 )
 
+func cloneHeader(h http.Header) http.Header {
+	cloned := make(http.Header, len(h))
+	for k, v := range h {
+		cp := make([]string, len(v))
+		copy(cp, v)
+		cloned[k] = cp
+	}
+	return cloned
+}
+
 func HTTPGet(client *http.Client, url string) (*http.Response, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header = headers
+	req.Header = cloneHeader(headers)
 	return client.Do(req)
 }
 

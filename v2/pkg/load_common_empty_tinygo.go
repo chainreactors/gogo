@@ -34,9 +34,17 @@ func LoadFinger([]string) error {
 	return nil
 }
 
+func LoadPortPreset() (*utils.PortPreset, error) {
+	return utils.NewPortPreset(nil), nil
+}
+
 func LoadPortConfig(string) error {
 	utils.PrePort = utils.NewPortPreset(nil)
 	return nil
+}
+
+func LoadExtractorMap() (map[string][]*parsers.Extractor, error) {
+	return map[string][]*parsers.Extractor{}, nil
 }
 
 func LoadExtractor() error {
