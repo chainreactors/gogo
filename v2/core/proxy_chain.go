@@ -31,9 +31,6 @@ func buildProxyDialer(proxies []*url.URL) (func(context.Context, string, string)
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		conn, err := dial.DialContext(ctx, network, address)
 		if err != nil {
-			if conn != nil {
-				_ = conn.Close()
-			}
 			return nil, classifyProxyDialError(err)
 		}
 		return conn, nil
