@@ -6,6 +6,7 @@ import (
 	"github.com/chainreactors/utils"
 )
 
+// ResourceProvider supplies template/config bytes by logical name.
 type ResourceProvider func(string) []byte
 
 var resourceProvider struct {
@@ -18,6 +19,7 @@ var defaultResources struct {
 	loaded bool
 }
 
+// SetResourceProvider installs an external template/config provider.
 func SetResourceProvider(provider ResourceProvider) {
 	resourceProvider.Lock()
 	resourceProvider.fn = provider
@@ -28,21 +30,29 @@ func SetResourceProvider(provider ResourceProvider) {
 	defaultResources.Unlock()
 }
 
+// ResetResourceProvider removes the external template/config provider.
 func ResetResourceProvider() {
 	SetResourceProvider(nil)
 }
 
+// ResourceLoader is called by runner.Init to load all resources (ports, fingers,
+// extractors, neutron templates). When nil, the default loading from ResourceProvider
+// is used. Set to a no-op when the SDK engine has already injected resources.
 var resourceLoader struct {
 	sync.RWMutex
 	fn func() error
 }
 
+// SetResourceLoader overrides the default resource loading strategy.
+// Pass nil to restore default behavior.
 func SetResourceLoader(fn func() error) {
 	resourceLoader.Lock()
 	defer resourceLoader.Unlock()
 	resourceLoader.fn = fn
 }
 
+// LoadResources executes the configured resource loader. Returns nil immediately
+// if an external loader was set (e.g. SDK already loaded resources).
 func LoadResources() error {
 	resourceLoader.RLock()
 	fn := resourceLoader.fn

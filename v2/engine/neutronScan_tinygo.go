@@ -30,13 +30,25 @@ func NeutronScan(opt *RunnerOption, target string, result *Result) {
 func executeTemplates(opt *RunnerOption, result *Result, pocs []string, target string) {
 	var vulns []*common.Vuln
 
+	templateMap, chainExec := TemplateMap, ChainExec
+	if opt.Templates != nil {
+		templateMap, chainExec = opt.Templates.Map, opt.Templates.Chain
+	}
 	index := make(map[string]*templates.Template)
-	startIDs := choiceTemplateIDs(pocs, index)
+	startIDs := choiceTemplateIDs(templateMap, pocs, index)
 
-	ChainExec.Execute(startIDs, func(id string, vars map[string]interface{}) *templates.ChainResult {
+	chainExec.Execute(startIDs, func(id string, vars map[string]interface{}) *templates.ChainResult {
 		tmpl, ok := index[id]
 		if !ok {
 			return nil
+		}
+		if opt.Templates != nil {
+			compiled, err := opt.Templates.Compile(tmpl)
+			if err != nil {
+				opt.GetLogger().Debugf("neutron compile %s error: %v", id, err)
+				return nil
+			}
+			tmpl = compiled
 		}
 		opt.GetLogger().Debugf("neutron scan %s with %s", target, id)
 		res, err := tmpl.Execute(target, nil)
@@ -72,18 +84,18 @@ func executeTemplates(opt *RunnerOption, result *Result, pocs []string, target s
 }
 
 // choiceTemplateIDs selects templates by name/tag/finger, populates index, and returns unique IDs.
-func choiceTemplateIDs(titles []string, index map[string]*templates.Template) []string {
+func choiceTemplateIDs(templateMap map[string][]*templates.Template, titles []string, index map[string]*templates.Template) []string {
 	if len(titles) == 0 {
 		return nil
 	}
 	var sources [][]*templates.Template
 	if titles[0] == "all" {
-		for _, tmpls := range TemplateMap {
+		for _, tmpls := range templateMap {
 			sources = append(sources, tmpls)
 		}
 	} else {
 		for _, t := range titles {
-			if tmpls, ok := TemplateMap[strings.ToLower(t)]; ok {
+			if tmpls, ok := templateMap[strings.ToLower(t)]; ok {
 				sources = append(sources, tmpls)
 			}
 		}

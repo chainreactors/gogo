@@ -29,12 +29,17 @@ func InitConfig(config *Config) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 初始化
+	//config.RunnerOpt.Exploit = config.Exploit
+	//config.RunnerOpt.VersionLevel = config.VersionLevel
 
-	if config.Threads == 0 {
+	if config.Threads == 0 { // if 默认线程
 		config.Threads = LinuxDefaultThreads
 		if Win || Mac {
+			//windows系统默认协程数为1000
 			config.Threads = WindowsMacDefaultThreads
 		} else if iutils.IsLinux() {
+			// linux系统判断fd限制, 如果-t 大于fd限制,则将-t 设置到fd-100
 			if fdlimit := iutils.GetFdLimit(); config.Threads > fdlimit {
 				logger.Warnf("System fd limit: %d , Please exec 'ulimit -n 65535'", fdlimit)
 				logger.Warnf("Now set threads to %d", fdlimit-100)
@@ -58,6 +63,7 @@ func InitConfig(config *Config) (*Config, error) {
 		file = os.Stdin
 	}
 
+	// 初始化文件操作
 	err = config.InitFile()
 	if err != nil {
 		return nil, err
@@ -69,6 +75,7 @@ func InitConfig(config *Config) (*Config, error) {
 	}
 
 	if config.ListFile != "" || config.IsListInput {
+		// 如果从文件中读,初始化IP列表配置
 		content, err := LoadFile(file)
 		if err != nil {
 			config.Close()
@@ -76,6 +83,7 @@ func InitConfig(config *Config) (*Config, error) {
 		}
 		config.IPlist = strings.Split(string(content), "\n")
 	} else if config.JsonFile != "" || config.IsJsonInput {
+		// 如果输入的json不为空,则从json中加载result,并返回结果
 		data := LoadResultFileWithKey(file, config.EffectiveKey())
 		switch data.(type) {
 		case parsers.GOGOResults:
@@ -143,9 +151,11 @@ func InitConfig(config *Config) (*Config, error) {
 
 func printTaskInfo(config *Config, taskname string) {
 	logger := config.GetLogger()
+	// 输出任务的基本信息
 	logger.Importantf("Current goroutines: %d, Version Level: %d,Exploit: %s, PortSpray: %t", config.Threads, config.RunnerOpt.VersionLevel, config.RunnerOpt.Exploit, config.PortSpray)
 	if config.Results == nil {
 		logger.Importantf("Start task %s ,total ports: %d , mod: %s", taskname, len(config.PortList), config.Mod)
+		// 输出端口信息
 		if len(config.PortList) > 100 {
 			logger.Important("too much ports , only show top 100 ports: " + strings.Join(config.PortList[:100], ",") + "......")
 		} else {
@@ -158,7 +168,9 @@ func printTaskInfo(config *Config, taskname string) {
 
 func RunTask(config Config) {
 	logger := config.GetLogger()
+	// 初始已完成,输出任务基本信息
 	taskname := config.GetTargetName()
+	// 输出任务的基本信息
 	printTaskInfo(&config, taskname)
 	switch config.Mod {
 	case Default:

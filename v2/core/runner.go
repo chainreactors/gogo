@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/chainreactors/fingers/fingers"
 	"github.com/chainreactors/logs"
+	"github.com/chainreactors/neutron/protocols"
 	"github.com/chainreactors/utils"
 	"github.com/chainreactors/utils/encode"
 	"github.com/chainreactors/utils/fileutils"
@@ -65,6 +67,7 @@ func (r *Runner) getLogger() *logs.Logger {
 }
 
 func (r *Runner) Prepare() (bool, error) {
+	// 初始化日志工具
 	if r.embedded {
 		if r.logger == nil {
 			r.logger = logs.NewLogger(logs.WarnLevel)
@@ -101,6 +104,12 @@ func (r *Runner) Prepare() (bool, error) {
 		}
 	}
 
+	if r.embedded && r.NoGuess {
+		return false, errors.New("--no-guess is not supported by embedded RunWithArgs: guessed-framework filtering is process-wide")
+	}
+	if r.embedded && r.Opsec {
+		return false, errors.New("--opsec is not supported by embedded RunWithArgs: fingerprint opsec is process-wide")
+	}
 	if !r.embedded {
 		ExecuterOptions.Options.Timeout = r.Delay + r.HttpsDelay
 		HttpTimeout = time.Duration(r.Delay+r.HttpsDelay) * time.Second
@@ -109,6 +118,7 @@ func (r *Runner) Prepare() (bool, error) {
 		fileutils.Key = []byte(r.Key)
 	}
 
+	// 一些特殊的分支, 这些分支将会直接退出程序
 	if r.Ver {
 		fmt.Fprintln(r.outputWriter(), ver)
 		return false, nil
@@ -139,6 +149,7 @@ func (r *Runner) Prepare() (bool, error) {
 		} else if r.FileOutputf != Default {
 			formatOut = r.FileOutputf
 		} else {
+			// 根据文件后缀自动识别格式
 			autoFormat := getFormatByFileExtension(r.Config.Filename)
 			switch autoFormat {
 			case "csv", "json", "jl":
@@ -152,6 +163,7 @@ func (r *Runner) Prepare() (bool, error) {
 		}
 		return false, nil
 	}
+	// 输出 Config
 	if r.Printer != "" {
 		printConfigsTo(r.outputWriter(), r.Printer)
 		return false, nil
@@ -173,6 +185,7 @@ func (r *Runner) Prepare() (bool, error) {
 			if err != nil {
 				logger.Warnf("parse proxy error %s, skip proxy!", err.Error())
 			} else {
+				// per-instance：socket/http 扫描经本 Runner 的 RunnerOption dialer。
 				configureRunnerProxy(r.Config.Context(), r.Config.RunnerOpt, dialContext)
 				if !r.embedded && ExecuterOptions != nil && ExecuterOptions.Options != nil {
 					ExecuterOptions.Options.DialContext = dialContext
@@ -188,6 +201,7 @@ func (r *Runner) Init() error {
 		return err
 	}
 
+	// CLI-specific overrides: reload from explicit file paths if provided.
 	if r.PortConfig != "" {
 		if err := LoadPortConfig(r.PortConfig); err != nil {
 			return fmt.Errorf("load port config failed, %v", err)
@@ -214,18 +228,16 @@ func (r *Runner) Init() error {
 	if !r.embedded && r.AttackType != "" {
 		ExecuterOptions.Options.AttackType = r.AttackType
 	}
-	if r.ExploitFile != "" {
+	if r.ExploitFile != "" && !r.embedded {
 		if err := NeutronLoader(r.ExploitFile, r.Payloads); err != nil {
 			return err
 		}
 	}
 
 	if r.Opsec {
+		fingers.OPSEC = true
 		r.Config.RunnerOpt.Opsec = true
-		if !r.embedded {
-			fingers.OPSEC = true
-			ExecuterOptions.Options.Opsec = true
-		}
+		ExecuterOptions.Options.Opsec = true
 	}
 	return nil
 }
@@ -260,6 +272,7 @@ func (r *Runner) PrepareConfig() {
 			Ctx:          ctx,
 			Logger:       logger,
 			Stats:        stats,
+			//SuffixStr:  r.SuffixStr,
 		},
 		IsListInput:       r.IsListInput,
 		IsJsonInput:       r.IsJsonInput,
@@ -282,9 +295,10 @@ func (r *Runner) PrepareConfig() {
 	}
 
 	if r.FileOutputf == Default {
+		// 根据文件后缀自动识别格式
 		autoFormat := getFormatByFileExtension(r.Filename)
 		if autoFormat == "dat" {
-			r.Config.FileOutputf = "jl"
+			r.Config.FileOutputf = "jl" // dat格式默认使用jsonlines
 		} else {
 			r.Config.Compress = false
 			r.Config.FileOutputf = autoFormat
@@ -329,6 +343,13 @@ func (r *Runner) PrepareConfig() {
 
 func (r *Runner) Run() error {
 	r.start = time.Now()
+	if r.embedded {
+		runTemplates, err := r.newRunTemplates()
+		if err != nil {
+			return err
+		}
+		r.Config.RunnerOpt.Templates = runTemplates
+	}
 	if r.WorkFlowName == "" && !r.IsWorkFlow {
 		return r.runWithCMD()
 	} else {
@@ -378,6 +399,21 @@ func (r *Runner) Run() error {
 	}
 }
 
+func (r *Runner) newRunTemplates() (*RunTemplates, error) {
+	options := &protocols.ExecuterOptions{
+		Options: &protocols.Options{
+			Timeout:     r.Delay + r.HttpsDelay,
+			AttackType:  r.AttackType,
+			DialContext: r.Config.RunnerOpt.ProxyDialContext,
+		},
+	}
+	if r.ExploitFile != "" {
+		options.Options.VarsPayload = ParserCmdPayload(r.Payloads)
+		return LoadRunTemplates(r.ExploitFile, options)
+	}
+	return NewRunTemplates(TemplateMap, ChainExec, options), nil
+}
+
 func (r *Runner) runWithCMD() error {
 	config := r.Config
 	if config.Ctx != nil && config.RunnerOpt != nil && config.RunnerOpt.Ctx == nil {
@@ -408,7 +444,7 @@ func (r *Runner) runWithCMD() error {
 		return err
 	}
 	defer r.Close(&config)
-	RunTask(*preparedConfig)
+	RunTask(*preparedConfig) // 运行
 	return nil
 }
 
@@ -478,7 +514,7 @@ func (r *Runner) runWithWorkFlow(workflowMap WorkflowMap) error {
 }
 
 func (r *Runner) Close(config *Config) {
-	config.Close()
+	config.Close() // 关闭result与extract写入管道
 
 	if r.HiddenFile {
 		iutils.Chtime(config.Filename)
@@ -491,26 +527,23 @@ func (r *Runner) Close(config *Config) {
 	}
 
 	logger := config.GetLogger()
+	// 任务统计
 	aliveSum := loadAliveSum(config)
 	runSum := loadRunSum(config)
 	logger.Importantf("Alived: %d, Total: %d", aliveSum, runSum)
 
-	if stats := config.EffectiveStats(); stats != nil {
-		proxyErrs := stats.LoadProxyErr()
-		dialFails := stats.LoadDialFail()
-		hasProxy := config.RunnerOpt != nil && config.RunnerOpt.HasProxy()
-		if hasProxy && proxyErrs > 0 {
-			sample := stats.ProxySampleError()
-			if aliveSum == 0 || (runSum > 0 && proxyErrs*2 >= runSum) {
-				logger.Warnf("Proxy dial failures: %d/%d probes failed via proxy (dial failed: %d, alived: %d, sample: %s); check proxy connectivity or lower -t threads", proxyErrs, runSum, dialFails, aliveSum, sample)
-			} else {
-				logger.Warnf("Proxy dial failures detected: %d/%d (alived: %d, sample: %s)", proxyErrs, runSum, aliveSum, sample)
-			}
+	if stats := config.EffectiveStats(); stats != nil && config.RunnerOpt.HasProxy() {
+		if proxyErrs := stats.LoadProxyErr(); proxyErrs > 0 {
+			logger.Warnf("Proxy dial failures: %d/%d probes could not reach or authenticate to the proxy (sample: %s); check proxy address, credentials and TLS settings", proxyErrs, runSum, stats.ProxySampleError())
+		}
+		if limited := stats.LoadProxyRateLimit(); limited > 0 {
+			logger.Warnf("Proxy rate limited: %d/%d probes were refused with 429 Too Many Requests (sample: %s); lower -t threads or raise the proxy quota", limited, runSum, stats.RateLimitSampleError())
 		}
 	}
 
 	logger.Important("Time consuming: " + time.Since(r.start).String())
 
+	// 输出文件名
 	if config.File != nil && config.File.IsInitialized() {
 		logger.Important("Results: " + config.Filename)
 	}
@@ -594,9 +627,11 @@ func setExploit(name string, enable bool) string {
 	return "none"
 }
 
+// getFormatByFileExtension 根据文件扩展名自动识别输出格式
+// 支持的格式: txt, csv, json, dat(默认)
 func getFormatByFileExtension(filename string) string {
 	if filename == "" {
-		return "dat"
+		return "dat" // 默认格式
 	}
 
 	ext := strings.ToLower(filepath.Ext(filename))
@@ -610,7 +645,7 @@ func getFormatByFileExtension(filename string) string {
 	case ".dat":
 		return "dat"
 	default:
-		return "dat"
+		return "dat" // 默认格式
 	}
 }
 

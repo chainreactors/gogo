@@ -219,8 +219,11 @@ func (config *Config) Validate() error {
 			logger.Warn("input json can not config . Mod,default scanning")
 		}
 	}
+	//if plugin.RunOpt.Delay <= 1 {
+	//	logs.Log.Warn("delay less than 1s, it may cause the target to miss the scan")
+	//}
 
-	if config.IP == "" && config.ListFile == "" && config.JsonFile == "" && !config.IsJsonInput && !config.IsListInput {
+	if config.IP == "" && config.ListFile == "" && config.JsonFile == "" && !config.IsJsonInput && !config.IsListInput { // 一些导致报错的参数组合
 		return errors.New("no any target, please set -ip or -l or -j or stdin")
 	}
 
@@ -238,6 +241,7 @@ func (config *Config) Validate() error {
 func (config *Config) InitIP() error {
 	logger := config.GetLogger()
 	config.HostsMap = make(map[string][]string)
+	// 优先处理ip
 	if config.IP != "" {
 		if strings.Contains(config.IP, ",") {
 			config.IPlist = strings.Split(config.IP, ",")
@@ -246,6 +250,7 @@ func (config *Config) InitIP() error {
 		}
 	}
 
+	// 如果输入的是文件,则格式化所有输入值.如果无有效ip
 	if config.IPlist != nil {
 		for _, ip := range config.IPlist {
 			var host string
@@ -288,6 +293,7 @@ func (config *Config) InitFile() error {
 	var err error
 	logger := config.GetLogger()
 	key := config.EffectiveKey()
+	// 初始化res文件handler
 	if config.Filename != "" {
 		if config.Tee {
 			logger.SetClean(false)
@@ -295,6 +301,7 @@ func (config *Config) InitFile() error {
 			logger.SetClean(true)
 		}
 
+		// 创建output的filehandle
 		config.File, err = newFile(config.Filename, config.Compress, key)
 		if err != nil {
 			return err
@@ -313,6 +320,7 @@ func (config *Config) InitFile() error {
 		}
 	}
 
+	// -af 参数下的启发式扫描结果file初始化
 	if config.SmartBFilename != "" {
 		config.SmartBFile, err = newFile(config.SmartBFilename, config.Compress, key)
 		if err != nil {
@@ -460,17 +468,22 @@ type RunnerOption struct {
 	Delay        int
 	HttpsDelay   int
 	ScanFilters  [][]string
+	//SuffixStr    string
 	Debug        bool
 	PluginDebug  bool
-	Opsec        bool
+	Opsec        bool // enable opsec
 	ExcludeCIDRs utils.CIDRs
 
+	// 实例级 proxy 支持。为 nil 时表示不使用代理（直连），并回退到全局
+	// ProxyDialTimeout / DefaultTransport（保持 CLI 行为）。
+	// SDK 通过设置这两个字段实现 per-instance / per-task 代理控制。
 	ProxyDialTimeout func(network, address string, timeout time.Duration) (net.Conn, error)
 	ProxyDialContext func(ctx context.Context, network, address string) (net.Conn, error)
 
-	Ctx    context.Context
-	Logger *logs.Logger
-	Stats  *ScanStats
+	Ctx       context.Context
+	Logger    *logs.Logger
+	Stats     *ScanStats
+	Templates *RunTemplates
 }
 
 func (opt *RunnerOption) GetLogger() *logs.Logger {
@@ -498,7 +511,7 @@ func (opt *RunnerOption) RecordAlive() {
 
 func (opt *RunnerOption) RecordDialError(err error) {
 	if opt != nil && opt.Stats != nil {
-		opt.Stats.RecordDialError(err, opt.HasProxy())
+		opt.Stats.RecordDialError(err)
 	}
 }
 

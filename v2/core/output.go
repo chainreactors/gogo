@@ -132,6 +132,7 @@ func formatOutputWithKey(w io.Writer, filename, outFilename, outf, filenamef, de
 		return nil
 	}
 
+	// 初始化再输出文件
 	if outFilename != "" {
 		fileHandle, err := fileutils.NewFile(outFilename, fileutils.ModeCreate, false, false)
 		if err != nil {

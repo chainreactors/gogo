@@ -6,11 +6,9 @@ package core
 import (
 	"context"
 	"net"
-	"net/url"
 	"time"
 
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/proxyclient"
 )
 
 func resolveParentContext(fallback context.Context, opt *RunnerOption) context.Context {
@@ -23,6 +21,8 @@ func resolveParentContext(fallback context.Context, opt *RunnerOption) context.C
 	return context.Background()
 }
 
+// configureRunnerProxy 仅把代理拨号器写入【本次运行的 RunnerOption】（per-instance），
+// 不触碰任何包级全局。见 proxy_dialer.go 的说明。
 func configureRunnerProxy(parentCtx context.Context, opt *RunnerOption, dialContext func(context.Context, string, string) (net.Conn, error)) {
 	opt.ProxyDialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		pctx := resolveParentContext(parentCtx, opt)
@@ -39,10 +39,6 @@ func configureRunnerProxy(parentCtx context.Context, opt *RunnerOption, dialCont
 	}
 }
 
-func buildProxyDialer(proxies []*url.URL) (func(context.Context, string, string) (net.Conn, error), error) {
-	dialer, err := proxyclient.NewClientChain(proxies)
-	if err != nil {
-		return nil, err
-	}
-	return dialer.DialContext, nil
+func isProxyTLSError(error) bool {
+	return false
 }

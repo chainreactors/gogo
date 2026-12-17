@@ -12,16 +12,22 @@ import (
 	"github.com/chainreactors/utils/httputils"
 )
 
+// GogoRoundTripper 实现 http.RoundTripper 接口
+// 使用 gogo 的 HTTP 客户端发送请求
 type GogoRoundTripper struct {
 	result *Result
 	opt    *RunnerOption
 }
 
+// RoundTrip 实现 http.RoundTripper 接口
 func (g *GogoRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// 获取连接
 	conn := g.result.GetHttpConnWithOpt(g.opt.Delay, g.opt)
 
+	// 使用原始请求，保留所有 headers、method、body 等信息
 	g.opt.GetLogger().Debugf("Active detect: %s %s", req.Method, req.URL.String())
 
+	// 直接使用 conn.Do 发送原始请求
 	httpResp, err := conn.Do(req)
 	if err != nil {
 		g.opt.GetLogger().Debugf("Request failed: %v", err)

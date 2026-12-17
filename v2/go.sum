@@ -89,6 +89,8 @@ github.com/chainreactors/neutron v0.1.1-0.20260714062907-716c6b167cb6 h1:apEDnJe
 github.com/chainreactors/neutron v0.1.1-0.20260714062907-716c6b167cb6/go.mod h1:zok/CDxut71iw8NQTHKPvy0f+1G5639zr9GgDsXGnOs=
 github.com/chainreactors/proxyclient v1.1.1-0.20260714062913-bce898a8f790 h1:We2R3rJUQBI6GGmA2kM3IOK+yvPn5NsXHhpbKiVsPE0=
 github.com/chainreactors/proxyclient v1.1.1-0.20260714062913-bce898a8f790/go.mod h1:m0kmv5rgzac2q3HMYBlQULc+mubGILrPx1IiPQWcQHc=
+github.com/chainreactors/proxyclient v1.1.1-0.20261217160400-eb8c3547eaef h1:P/486PahQdYGGx/pxN6zOV3RVrJJU/UjmyGSGY+u5aw=
+github.com/chainreactors/proxyclient v1.1.1-0.20261217160400-eb8c3547eaef/go.mod h1:DPIRtV3QMlIvdoHAn55XFxSZCn5XW1uuLx2PaKeKcwE=
 github.com/chainreactors/rem v0.3.0 h1:2+vzTIjeeOoIYhC+t5uNWC1q8IA6nqbJ1caept5yOq4=
 github.com/chainreactors/rem v0.3.0/go.mod h1:Oxh6/IrsOG+i6o8Zf6cDMofE8sYr/yDu4bs3yVSINlY=
 github.com/chainreactors/utils v0.0.0-20260711153742-f3d210a5fa9d h1:wlJ6oMbVLKrpxHmaXGSxmJt1F8l3kvqily0N58FGfLM=

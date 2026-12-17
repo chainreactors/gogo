@@ -327,55 +327,124 @@ func TestRunWithArgsSequentialAndConcurrentIsolatedStatsAndLogs(t *testing.T) {
 	}
 }
 
-func TestRunWithArgsProxyFailureWarningAndHealthyTunnel(t *testing.T) {
+func startMockSocks5RejectProxy(t *testing.T) (string, func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen socks5 proxy: %v", err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			wg.Add(1)
+			go func(c net.Conn) {
+				defer wg.Done()
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+				r := bufio.NewReader(c)
+				greeting := make([]byte, 2)
+				if _, err := io.ReadFull(r, greeting); err != nil {
+					return
+				}
+				if _, err := r.Discard(int(greeting[1])); err != nil {
+					return
+				}
+				_, _ = c.Write([]byte{5, 0})
+				request := make([]byte, 4)
+				if _, err := io.ReadFull(r, request); err != nil {
+					return
+				}
+				switch request[3] {
+				case 1:
+					_, _ = r.Discard(4)
+				case 3:
+					hostLen, err := r.ReadByte()
+					if err != nil {
+						return
+					}
+					_, _ = r.Discard(int(hostLen))
+				case 4:
+					_, _ = r.Discard(16)
+				}
+				_, _ = r.Discard(2)
+				_, _ = c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+			}(conn)
+		}
+	}()
+	return ln.Addr().String(), func() {
+		_ = ln.Close()
+		wg.Wait()
+	}
+}
+
+func TestRunWithArgsProxyWarningsCountOnlyProxyFaults(t *testing.T) {
 	port1, close1 := startTestHTTPServer(t, "proxy-target-1")
 	defer close1()
 	port2, close2 := startTestHTTPServer(t, "proxy-target-2")
 	defer close2()
 
-	rejectProxyAddr, closeRejectProxy := startMockRejectHTTPProxy(t, "502 Bad Gateway")
-	defer closeRejectProxy()
+	badGatewayAddr, closeBadGateway := startMockRejectHTTPProxy(t, "502 Bad Gateway")
+	defer closeBadGateway()
+	authRequiredAddr, closeAuthRequired := startMockRejectHTTPProxy(t, "407 Proxy Authentication Required")
+	defer closeAuthRequired()
+	rateLimitedAddr, closeRateLimited := startMockRejectHTTPProxy(t, "429 Too Many Requests")
+	defer closeRateLimited()
+	socksRejectAddr, closeSocksReject := startMockSocks5RejectProxy(t)
+	defer closeSocksReject()
+	tunnelAddr, closeTunnel := startMockTunnelHTTPProxy(t)
+	defer closeTunnel()
 
-	var failOut bytes.Buffer
-	if err := RunWithArgs(context.Background(), []string{
-		"-i", "127.0.0.1", "-p", port1 + "," + port2,
-		"--proxy", "http://" + rejectProxyAddr,
-		"-t", "2", "-d", "1",
-	}, RunOptions{
-		Output: &failOut,
-	}); err != nil {
-		t.Fatalf("proxy failure scan returned error: %v", err)
+	cases := []struct {
+		name       string
+		proxy      string
+		alived     int
+		proxyFault string
+		rateLimit  string
+	}{
+		{name: "connect refused upstream", proxy: "http://" + badGatewayAddr},
+		{name: "socks target rejected", proxy: "socks5://" + socksRejectAddr},
+		{name: "healthy tunnel", proxy: "http://" + tunnelAddr, alived: 2},
+		{name: "proxy unreachable", proxy: "http://127.0.0.1:" + reserveClosedLoopbackPort(t), proxyFault: "connection refused"},
+		{name: "proxy auth required", proxy: "http://" + authRequiredAddr, proxyFault: "407 Proxy Authentication Required"},
+		{name: "proxy tls failed", proxy: "https://" + badGatewayAddr, proxyFault: "first record does not look like a TLS handshake"},
+		{name: "proxy rate limited", proxy: "http://" + rateLimitedAddr, rateLimit: "429 Too Many Requests"},
 	}
-	gotFail := failOut.String()
-	if !strings.Contains(gotFail, "Alived: 0, Total: 2") {
-		t.Fatalf("expected Alived: 0, Total: 2 in output:\n%s", gotFail)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := RunWithArgs(context.Background(), []string{
+				"-i", "127.0.0.1", "-p", port1 + "," + port2,
+				"--proxy", tc.proxy,
+				"-t", "2", "-d", "1",
+			}, RunOptions{Output: &out}); err != nil {
+				t.Fatalf("scan returned error: %v", err)
+			}
+			got := out.String()
+			if want := fmt.Sprintf("Alived: %d, Total: 2", tc.alived); !strings.Contains(got, want) {
+				t.Fatalf("expected %q in output:\n%s", want, got)
+			}
+			assertWarning(t, got, "Proxy dial failures: 2/2", tc.proxyFault)
+			assertWarning(t, got, "Proxy rate limited: 2/2", tc.rateLimit)
+		})
 	}
-	if !strings.Contains(gotFail, "[warn]") ||
-		!strings.Contains(gotFail, "Proxy dial failures") ||
-		!strings.Contains(gotFail, "2/2") ||
-		!strings.Contains(gotFail, "502 Bad Gateway") {
-		t.Fatalf("expected proxy failure warning with stats and sample error, got:\n%s", gotFail)
-	}
+}
 
-	okProxyAddr, closeOKProxy := startMockTunnelHTTPProxy(t)
-	defer closeOKProxy()
-
-	var okOut bytes.Buffer
-	if err := RunWithArgs(context.Background(), []string{
-		"-i", "127.0.0.1", "-p", port1,
-		"--proxy", "http://" + okProxyAddr,
-		"-t", "2", "-d", "2",
-	}, RunOptions{
-		Output: &okOut,
-	}); err != nil {
-		t.Fatalf("healthy proxy scan returned error: %v", err)
+func assertWarning(t *testing.T, output, prefix, sample string) {
+	t.Helper()
+	if sample == "" {
+		if strings.Contains(output, prefix[:strings.Index(prefix, ":")]) {
+			t.Fatalf("did not expect %q warning, got:\n%s", prefix, output)
+		}
+		return
 	}
-	gotOK := okOut.String()
-	if !strings.Contains(gotOK, "Alived: 1, Total: 1") {
-		t.Fatalf("expected healthy proxy scan to find open port, got:\n%s", gotOK)
-	}
-	if strings.Contains(gotOK, "Proxy dial failures") {
-		t.Fatalf("did not expect proxy failure warning on healthy proxy, got:\n%s", gotOK)
+	if !strings.Contains(output, prefix) || !strings.Contains(output, sample) {
+		t.Fatalf("expected %q warning with sample %q, got:\n%s", prefix, sample, output)
 	}
 }
 

@@ -5,14 +5,12 @@ package pkg
 
 import (
 	"fmt"
-	"io/ioutil"
 	"strings"
 	"sync"
 
 	"github.com/chainreactors/neutron/protocols"
 	"github.com/chainreactors/neutron/templates"
 	"github.com/chainreactors/utils/parsers"
-	"github.com/chainreactors/utils/encode"
 	"github.com/chainreactors/utils/fileutils"
 	"gopkg.in/yaml.v3"
 )
@@ -50,19 +48,13 @@ var (
 )
 
 func LoadNeutron(filename string) (map[string][]*templates.Template, error) {
-	var content []byte
 	if filename == "" {
 		return LoadTemplates(LoadConfig("neutron"))
 	}
 
-	if fileutils.IsExist(filename) {
-		var err error
-		content, err = ioutil.ReadFile(filename)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		content = encode.Base64Decode(filename)
+	content, err := readNeutronSource(filename)
+	if err != nil {
+		return nil, err
 	}
 	return LoadTemplates(content)
 }
@@ -84,19 +76,7 @@ func LoadTemplates(content []byte) (map[string][]*templates.Template, error) {
 			return nil, err
 		}
 
-		for _, finger := range template.Fingers {
-			templatemap[strings.ToLower(finger)] = append(templatemap[strings.ToLower(finger)], template)
-		}
-
-		if template.Id != "" {
-			templatemap[strings.ToLower(template.Id)] = append(templatemap[strings.ToLower(template.Id)], template)
-			chainExec.Add(template.Id, template.Chains)
-		}
-
-		for _, tag := range template.GetTags() {
-			tag := strings.ToLower(tag)
-			templatemap[tag] = append(templatemap[tag], template)
-		}
+		indexTemplate(templatemap, chainExec, template)
 
 		if template.Info.Zombie != "" {
 			for _, tag := range template.GetTags() {

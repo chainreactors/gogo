@@ -11,6 +11,7 @@ var (
 )
 
 func SocketFingerScan(opt *RunnerOption, result *Result) {
+	// 如果是http协议,则判断cms,如果是tcp则匹配规则库.暂时不考虑udp
 	var closureResp, finalResp []byte
 	callback := func(f *common.Framework, v *common.Vuln) {
 		if f != nil {

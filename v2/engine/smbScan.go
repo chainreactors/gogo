@@ -85,6 +85,10 @@ func smb1Scan(opt *RunnerOption, target string) ([]byte, error) {
 	}
 
 	r2, err := conn.Request(v1d2, 4096)
+	//if err != nil || len(r2) < 47 {
+	//	return nil, err
+	//}
+	//gss_native := r2[47:]
 
 	off_ntlm := bytes.Index(r2, []byte("NTLMSSP"))
 	if off_ntlm != -1 {

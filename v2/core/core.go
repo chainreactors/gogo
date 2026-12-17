@@ -73,11 +73,16 @@ func (tc *targetConfig) NewResult() *Result {
 	if tc.fingers != nil {
 		result.Frameworks = tc.fingers
 	}
+	//if plugin.RunOpt.SuffixStr != "" && !strings.HasPrefix(plugin.RunOpt.SuffixStr, "/") {
+	//	result.Uri = "/" + plugin.RunOpt.SuffixStr
+	//}
 	return result
 }
 
+// 直接扫描
 func DefaultMod(targets interface{}, config Config) {
 	logger := config.GetLogger()
+	// 输出预估时间
 	logger.Importantf("Default Scan is expected to take %d seconds", guessTime(targets, len(config.PortList), config.Threads))
 	var wgs sync.WaitGroup
 	targetGen := NewTargetGenerator(config)
@@ -99,6 +104,7 @@ func DefaultMod(targets interface{}, config Config) {
 			}
 
 			if !result.Filtered {
+				// 如果以及被过滤, 不需要进行进一步过滤
 				result.Filter(config.OutputFilters)
 			}
 
@@ -107,6 +113,7 @@ func DefaultMod(targets interface{}, config Config) {
 			} else {
 				logger.Console(output(result, config.Outputf, config.OutputDelimiter))
 			}
+			// 文件输出
 			if config.File != nil {
 				if !config.File.IsInitialized() {
 					logger.Important("init file: " + config.File.GetFilename())
@@ -138,9 +145,11 @@ func SmartMod(target *utils.CIDR, config *Config) {
 		return
 	}
 	logger := config.GetLogger()
+	// 初始化mask
 	var mask int
 	switch config.Mod {
 	case SUPERSMART, SUPERSMARTB:
+		// sc, ss
 		if target.Mask > 16 {
 			logger.Error(target.String() + " is less than B class, skipped")
 		}
@@ -149,6 +158,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 			config.PortProbeList = DefaultSuperSmartPortProbe
 		}
 	default:
+		// s
 		if target.Mask > 24 {
 			logger.Error(target.String() + " is less than C class, skipped")
 			return
@@ -162,9 +172,11 @@ func SmartMod(target *utils.CIDR, config *Config) {
 	logger.Importantf("Spraying %s with %s, Estimated to take %d seconds", target, config.Mod, spended)
 	var wg sync.WaitGroup
 
+	//var ipChannel chan string
 	targetGen := NewTargetGenerator(*config)
 	temp := targetGen.ipGenerator.alivedMap
 
+	// 输出启发式扫描探针
 	probeconfig := fmt.Sprintf("Smart port probes: %s ", strings.Join(config.PortProbeList, ","))
 	if config.IsBSmart() {
 		probeconfig += ", Smart IP probes: " + fmt.Sprintf("%v", config.IpProbeList)
@@ -207,6 +219,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 		return true
 	})
 
+	// 网段排序
 	if len(iplist) > 0 {
 		sort.Sort(iplist)
 	} else {
@@ -222,6 +235,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 	}
 
 	if config.NoScan || config.Mod == SUPERSMARTC {
+		// -no 被设置的时候停止后续扫描
 		return
 	}
 	createDeclineScan(iplist, *config)
@@ -230,6 +244,7 @@ func SmartMod(target *utils.CIDR, config *Config) {
 func AliveMod(targets interface{}, config Config) {
 	logger := config.GetLogger()
 	if !Win && !Root {
+		// linux的普通用户无权限使用icmp或arp扫描
 		logger.Warn("must be *unix's root, skipped ping/arp spray")
 		DefaultMod(targets, config)
 		return
@@ -318,7 +333,11 @@ func createDefaultScan(config Config) {
 
 func createDeclineScan(cidrs utils.CIDRs, config Config) {
 	logger := config.GetLogger()
+	// 启发式扫描逐步降级,从喷洒B段到喷洒C段到默认扫描
 	if config.Mod == SUPERSMART {
+		// 如果port数量为1, 直接扫描的耗时小于启发式
+		// 如果port数量为2, 直接扫描的耗时约等于启发式扫描
+		// 因此, 如果post数量小于等于2, 则直接使用defaultScan
 		config.Mod = SMART
 		if len(config.PortList) <= 3 {
 			logger.Important("ports less than 3, skipped smart scan.")

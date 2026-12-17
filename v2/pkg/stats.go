@@ -2,7 +2,7 @@ package pkg
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"sync"
 	"sync/atomic"
 )
@@ -13,9 +13,12 @@ type ScanStats struct {
 	DialFailSum int32
 	ProxyErrSum int32
 
-	sampleMu       sync.Mutex
-	proxySampleErr string
-	dialSampleErr  string
+	ProxyRateLimitSum int32
+
+	sampleMu           sync.Mutex
+	proxySampleErr     string
+	rateLimitSampleErr string
+	dialSampleErr      string
 }
 
 func NewScanStats() *ScanStats {
@@ -64,6 +67,22 @@ func (s *ScanStats) LoadProxyErr() int32 {
 	return atomic.LoadInt32(&s.ProxyErrSum)
 }
 
+func (s *ScanStats) LoadProxyRateLimit() int32 {
+	if s == nil {
+		return 0
+	}
+	return atomic.LoadInt32(&s.ProxyRateLimitSum)
+}
+
+func (s *ScanStats) RateLimitSampleError() string {
+	if s == nil {
+		return ""
+	}
+	s.sampleMu.Lock()
+	defer s.sampleMu.Unlock()
+	return s.rateLimitSampleErr
+}
+
 func (s *ScanStats) ProxySampleError() string {
 	if s == nil {
 		return ""
@@ -82,76 +101,31 @@ func (s *ScanStats) DialSampleError() string {
 	return s.dialSampleErr
 }
 
-func (s *ScanStats) RecordDialError(err error, proxyEnabled bool) {
-	if s == nil || err == nil {
-		return
-	}
-	if err == context.Canceled || strings.Contains(strings.ToLower(err.Error()), "context canceled") {
+func (s *ScanStats) RecordDialError(err error) {
+	if s == nil || err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
 	atomic.AddInt32(&s.DialFailSum, 1)
-	errMsg := err.Error()
-	s.sampleMu.Lock()
-	if s.dialSampleErr == "" {
-		s.dialSampleErr = errMsg
-	}
-	s.sampleMu.Unlock()
+	s.keepSample(&s.dialSampleErr, err)
 
-	if proxyEnabled && IsProxyError(err) {
+	var proxyErr *ProxyError
+	if !errors.As(err, &proxyErr) {
+		return
+	}
+	switch proxyErr.Kind {
+	case ProxyRateLimited:
+		atomic.AddInt32(&s.ProxyRateLimitSum, 1)
+		s.keepSample(&s.rateLimitSampleErr, err)
+	default:
 		atomic.AddInt32(&s.ProxyErrSum, 1)
-		s.sampleMu.Lock()
-		if s.proxySampleErr == "" {
-			s.proxySampleErr = errMsg
-		}
-		s.sampleMu.Unlock()
+		s.keepSample(&s.proxySampleErr, err)
 	}
 }
 
-func IsProxyError(err error) bool {
-	if err == nil || err == context.Canceled {
-		return false
+func (s *ScanStats) keepSample(sample *string, err error) {
+	s.sampleMu.Lock()
+	defer s.sampleMu.Unlock()
+	if *sample == "" {
+		*sample = err.Error()
 	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "context canceled") {
-		return false
-	}
-	directIndicators := []string{
-		"proxy connect failed",
-		"proxy dial ",
-		"proxy tls handshake failed",
-		"proxy authentication",
-		"proxy-authorization",
-		"proxy error",
-		"proxy url",
-		"unsupported proxy",
-		"reject dial",
-		"bad gateway",
-		"password authentication failed",
-		"socks method negotiation failed",
-		"authentication method not supported",
-		"unexpected auth",
-		"socks connection request rejected",
-		"socks5 udp associate failed",
-		"version error",
-		"command not supported",
-		"address type not supported",
-	}
-	for _, marker := range directIndicators {
-		if strings.Contains(msg, marker) {
-			return true
-		}
-	}
-	if strings.Contains(msg, "proxy") {
-		statusOrErrIndicators := []string{
-			"400", "403", "407", "429", "500", "502", "503", "504",
-			"forbidden", "unavailable", "timeout", "deadline exceeded",
-			"refused", "failed", "error", "reset", "eof", "no route", "unreachable",
-		}
-		for _, marker := range statusOrErrIndicators {
-			if strings.Contains(msg, marker) {
-				return true
-			}
-		}
-	}
-	return false
 }

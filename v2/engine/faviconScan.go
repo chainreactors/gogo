@@ -6,6 +6,8 @@ import (
 	"github.com/chainreactors/utils/httputils"
 )
 
+// -v
+// 信息收集插件,通过匹配http服务的favicon md5值判断CMS
 func FaviconScan(opt *RunnerOption, result *Result) {
 	var err error
 	conn := result.GetHttpConnWithOpt(opt.Delay, opt)
