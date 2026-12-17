@@ -60,8 +60,9 @@ func NBTScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	result.Port = "137"
 	target := result.GetTarget()
 
-	conn, err := pkg.NewSocketWithDialer("udp", target, opt.Delay*2, opt.ProxyDialTimeout)
+	conn, err := pkg.NewSocketWithDialer("udp", target, opt.Delay*2, opt.SocketDialTimeout())
 	if err != nil {
+		opt.RecordDialError(err)
 		return
 	}
 	defer conn.Close()

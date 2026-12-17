@@ -4,17 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"strings"
 )
 
-// -default
-// socket进行对网站的连接
 func InitScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	var bs []byte
 	target := result.GetTarget()
 	defer func() {
-		// 如果进行了各种探测依旧为tcp协议, 则收集tcp端口状态
 		if result.Protocol == "tcp" {
 			if result.Err != nil {
 				result.Error = result.Err.Error()
@@ -25,9 +21,10 @@ func InitScan(opt *pkg.RunnerOption, result *pkg.Result) {
 		}
 	}()
 
-	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
 		result.Err = err
+		opt.RecordDialError(err)
 		return
 	}
 	defer conn.Close()
@@ -66,15 +63,14 @@ func systemHttp(opt *pkg.RunnerOption, result *pkg.Result, scheme string) {
 	conn := result.GetHttpConnWithOpt(opt.Delay+opt.HttpsDelay, opt)
 	resp, err := pkg.HTTPGet(conn, target)
 	if err != nil {
-		// 有可能存在漏网之鱼, 是tls服务, 但tls的第一个响应为30x, 并30x的目的地址不可达或超时. 则会报错.
 		result.Error = err.Error()
-		logs.Log.Debugf("request %s , %s ", target, err.Error())
+		opt.GetLogger().Debugf("request %s , %s ", target, err.Error())
 		if result.IsHttp {
 			noRedirectHttp(opt, result, target)
 		}
 		return
 	}
-	logs.Log.Debugf("request %s , %d ", target, resp.StatusCode)
+	opt.GetLogger().Debugf("request %s , %d ", target, resp.StatusCode)
 	if pkg.HasTLS(resp) {
 		if result.Status == "400" {
 			// socket中得到的状态为400, 且存在tls的情况下
@@ -115,16 +111,12 @@ func noRedirectHttp(opt *pkg.RunnerOption, result *pkg.Result, u string) {
 	conn := pkg.HttpConnWithNoRedirectWithDialer(opt.Delay+opt.HttpsDelay, opt.ProxyDialContext)
 	resp, err := pkg.HTTPGet(conn, u)
 	if err != nil {
-		return
-	}
-	if err != nil {
-		// 有可能存在漏网之鱼, 是tls服务, 但tls的第一个响应为30x, 并30x的目的地址不可达或超时. 则会报错.
 		result.Error = err.Error()
-		logs.Log.Debugf("request (no redirect) %s , %s ", u, err.Error())
+		opt.GetLogger().Debugf("request (no redirect) %s , %s ", u, err.Error())
 		return
 	}
 
-	logs.Log.Debugf("request (no redirect) %s , %d ", u, resp.StatusCode)
+	opt.GetLogger().Debugf("request (no redirect) %s , %d ", u, resp.StatusCode)
 	if pkg.HasTLS(resp) {
 		if result.Status == "400" {
 			result.Protocol = "https"

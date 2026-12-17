@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"github.com/M09ic/go-ntlmssp"
 	"github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils/iutils"
 	"net/http"
 	"strings"
@@ -17,7 +16,7 @@ func WinrmScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	}
 	result.Port = "5985"
 	uri := fmt.Sprintf("http://%s/wsman", result.GetTarget())
-	logs.Log.Debugf("winrm scan %s", uri)
+	opt.GetLogger().Debugf("winrm scan %s", uri)
 	conn := pkg.HttpConnWithDialer(opt.Delay, opt.ProxyDialContext)
 	req, _ := http.NewRequest("POST", uri, nil)
 	req.Header.Add("Content-Type", "application/soap+xml;charset=UTF-8")
@@ -25,6 +24,7 @@ func WinrmScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	req.Header.Add("Authorization", "Negotiate TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw==")
 	resp, err := conn.Do(req)
 	if err != nil {
+		opt.RecordDialError(err)
 		return
 	}
 	defer resp.Body.Close()

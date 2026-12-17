@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/binary"
 	"github.com/chainreactors/fingers/common"
-	"github.com/chainreactors/logs"
 	"strings"
 
 	. "github.com/chainreactors/gogo/v2/pkg"
@@ -19,13 +18,12 @@ var (
 
 func MS17010Scan(opt *RunnerOption, result *Result) {
 	if opt.Opsec {
-		logs.Log.Debugf("opsec!!! skip MS-17010 plugin")
+		opt.GetLogger().Debugf("opsec!!! skip MS-17010 plugin")
 		return
 	}
-	// connecting to a host in LAN if reachable should be very quick
 	result.Port = "445"
 	target := result.GetTarget()
-	conn, err := NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
 		result.Error = err.Error()
 		return

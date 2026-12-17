@@ -11,10 +11,13 @@ import (
 	"gopkg.in/yaml.v3"
 	"io/ioutil"
 	"strings"
+	"sync"
 
 	"github.com/chainreactors/neutron/protocols"
 	"github.com/chainreactors/neutron/templates"
 )
+
+var loadTemplatesMu sync.Mutex
 
 var ExecuterOptions *protocols.ExecuterOptions = &protocols.ExecuterOptions{
 	Options: &protocols.Options{
@@ -69,6 +72,8 @@ func LoadTemplates(content []byte) (map[string][]*templates.Template, error) {
 	if len(content) == 0 {
 		return make(map[string][]*templates.Template), nil
 	}
+	loadTemplatesMu.Lock()
+	defer loadTemplatesMu.Unlock()
 
 	var t []*templates.Template
 

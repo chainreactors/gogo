@@ -8,7 +8,7 @@ import (
 
 	"github.com/chainreactors/gogo/v2/engine"
 	. "github.com/chainreactors/gogo/v2/pkg"
-	. "github.com/chainreactors/logs"
+	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils"
 	"github.com/chainreactors/utils/parsers"
 )
@@ -136,6 +136,8 @@ func NewTargetGenerator(config Config) *TargetGenerator {
 		spray:       config.PortSpray,
 		hostsMap:    config.HostsMap,
 		syncFile:    config.SyncFile,
+		stats:       config.EffectiveStats(),
+		logger:      config.GetLogger(),
 	}
 	return &gen
 }
@@ -148,6 +150,29 @@ type TargetGenerator struct {
 	hostsMap    map[string][]string
 	ipGenerator *IpGenerator
 	syncFile    func()
+	stats       *ScanStats
+	logger      *logs.Logger
+}
+
+func (gen *TargetGenerator) getLogger() *logs.Logger {
+	if gen.logger != nil {
+		return gen.logger
+	}
+	return logs.Log
+}
+
+func (gen *TargetGenerator) loadAliveSum() int32 {
+	if gen.stats != nil {
+		return gen.stats.LoadAlive()
+	}
+	return atomic.LoadInt32(&Opt.AliveSum)
+}
+
+func (gen *TargetGenerator) loadRunSum() int32 {
+	if gen.stats != nil {
+		return gen.stats.LoadRun()
+	}
+	return atomic.LoadInt32(&engine.RunSum)
 }
 
 func (gen *TargetGenerator) syncOutputFile() {
@@ -157,8 +182,9 @@ func (gen *TargetGenerator) syncOutputFile() {
 }
 
 func (gen *TargetGenerator) genFromDefault(cidrs utils.CIDRs, portlist []string) {
+	logger := gen.getLogger()
 	for _, cidr := range cidrs {
-		tmpalived := atomic.LoadInt32(&Opt.AliveSum)
+		tmpalived := gen.loadAliveSum()
 		ch := gen.ipGenerator.generatorDispatch(cidr, Default)
 		for ip := range ch {
 			for _, port := range portlist {
@@ -167,23 +193,24 @@ func (gen *TargetGenerator) genFromDefault(cidrs utils.CIDRs, portlist []string)
 				case <-gen.ctx.Done():
 					return
 				}
-				runSum := atomic.LoadInt32(&engine.RunSum)
+				runSum := gen.loadRunSum()
 				if runSum%65535 == 65534 {
-					Log.Importantf("Current processing %s:%s, number: %d", ip, port, runSum)
+					logger.Importantf("Current processing %s:%s, number: %d", ip, port, runSum)
 				}
 			}
 		}
 		if cidr.Count() > 1 {
-			Log.Importantf("Scanned %s with %d ports, found %d ports", cidr.String(), len(portlist), atomic.LoadInt32(&Opt.AliveSum)-tmpalived)
+			logger.Importantf("Scanned %s with %d ports, found %d ports", cidr.String(), len(portlist), gen.loadAliveSum()-tmpalived)
 		}
 		gen.syncOutputFile()
 	}
 }
 
 func (gen *TargetGenerator) genFromSpray(cidrs utils.CIDRs, portlist []string) {
+	logger := gen.getLogger()
 	var tmpPorts []string
 	for _, port := range portlist {
-		lastalive := atomic.LoadInt32(&Opt.AliveSum)
+		lastalive := gen.loadAliveSum()
 
 		for _, cidr := range cidrs {
 			ch := gen.ipGenerator.generatorDispatch(cidr, Default)
@@ -198,12 +225,12 @@ func (gen *TargetGenerator) genFromSpray(cidrs utils.CIDRs, portlist []string) {
 		}
 
 		tmpPorts = append(tmpPorts, port)
-		found := atomic.LoadInt32(&Opt.AliveSum) - lastalive
+		found := gen.loadAliveSum() - lastalive
 		if found > 0 {
 			if len(tmpPorts) > 5 {
-				Log.Importantf("Processed Port: %s - %s, found %d ports", tmpPorts[0], tmpPorts[len(tmpPorts)-1], found)
+				logger.Importantf("Processed Port: %s - %s, found %d ports", tmpPorts[0], tmpPorts[len(tmpPorts)-1], found)
 			} else {
-				Log.Importantf("Processed Port: %s, found %d ports", strings.Join(tmpPorts, ","), found)
+				logger.Importantf("Processed Port: %s, found %d ports", strings.Join(tmpPorts, ","), found)
 			}
 			tmpPorts = []string{}
 		}

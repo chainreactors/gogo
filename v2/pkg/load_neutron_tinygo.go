@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"strings"
+	"sync"
 
 	"github.com/chainreactors/neutron/protocols"
 	"github.com/chainreactors/neutron/templates"
@@ -15,6 +16,8 @@ import (
 	"github.com/chainreactors/utils/fileutils"
 	"gopkg.in/yaml.v3"
 )
+
+var loadTemplatesMu sync.Mutex
 
 var ExecuterOptions *protocols.ExecuterOptions = &protocols.ExecuterOptions{
 	Options: &protocols.Options{
@@ -65,6 +68,8 @@ func LoadNeutron(filename string) (map[string][]*templates.Template, error) {
 }
 
 func LoadTemplates(content []byte) (map[string][]*templates.Template, error) {
+	loadTemplatesMu.Lock()
+	defer loadTemplatesMu.Unlock()
 	var t []*templates.Template
 
 	templatemap := make(map[string][]*templates.Template)

@@ -72,6 +72,17 @@ func output(result *Result, outType, delimiter string) string {
 }
 
 func FormatOutput(filename, outFilename, outf, filenamef, delimiter string, filters []string, filterOr bool) error {
+	return FormatOutputTo(os.Stdout, filename, outFilename, outf, filenamef, delimiter, filters, filterOr)
+}
+
+func FormatOutputTo(w io.Writer, filename, outFilename, outf, filenamef, delimiter string, filters []string, filterOr bool) error {
+	return formatOutputWithKey(w, filename, outFilename, outf, filenamef, delimiter, filters, filterOr, fileutils.Key)
+}
+
+func formatOutputWithKey(w io.Writer, filename, outFilename, outf, filenamef, delimiter string, filters []string, filterOr bool, key []byte) error {
+	if w == nil {
+		w = os.Stdout
+	}
 	var outfunc func(s string)
 	var file io.Reader
 	if filename == "stdin" {
@@ -96,14 +107,14 @@ func FormatOutput(filename, outFilename, outf, filenamef, delimiter string, filt
 		filenamef = "clear"
 	}
 
-	data := LoadResultFile(file)
+	data := LoadResultFileWithKey(file, key)
 	var text string
 	var rd *ResultsData
 	var sd *SmartResult
 	switch data.(type) {
 	case *ResultsData:
 		rd = data.(*ResultsData)
-		fmt.Println(rd.ToConfig())
+		fmt.Fprintln(w, rd.ToConfig())
 		if filenamef == "clear" {
 			config := rd.GetConfig()
 			config.Filenamef = filenamef
@@ -121,20 +132,19 @@ func FormatOutput(filename, outFilename, outf, filenamef, delimiter string, filt
 		return nil
 	}
 
-	// 初始化再输出文件
 	if outFilename != "" {
 		fileHandle, err := fileutils.NewFile(outFilename, fileutils.ModeCreate, false, false)
 		if err != nil {
 			return err
 		}
-		fmt.Println("Output filename: " + outFilename)
+		fmt.Fprintln(w, "Output filename: "+outFilename)
 		defer fileHandle.Close()
 		outfunc = func(s string) {
 			fileHandle.WriteString(s)
 		}
 	} else {
 		outfunc = func(s string) {
-			fmt.Print(s)
+			fmt.Fprint(w, s)
 		}
 	}
 

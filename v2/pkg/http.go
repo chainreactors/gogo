@@ -35,6 +35,10 @@ var (
 
 // gogoClientConfig 返回 gogo 默认的 httpx.ClientConfig（可注入 dialContext）。
 func gogoClientConfig(delay int, followRedirects bool, dialContext httpx.DialContextFunc) httpx.ClientConfig {
+	idleTimeout := time.Duration(delay) * time.Second
+	if HttpTimeout > 0 {
+		idleTimeout = HttpTimeout
+	}
 	return httpx.ClientConfig{
 		Timeout:             time.Duration(delay) * time.Second,
 		FollowRedirects:     followRedirects,
@@ -44,8 +48,18 @@ func gogoClientConfig(delay int, followRedirects bool, dialContext httpx.DialCon
 		DialContext:         dialContext,
 		MaxIdleConns:        4000,
 		MaxIdleConnsPerHost: 1,
-		IdleConnTimeout:     HttpTimeout,
+		IdleConnTimeout:     idleTimeout,
 	}
+}
+
+func cloneHeader(h http.Header) http.Header {
+	cloned := make(http.Header, len(h))
+	for k, v := range h {
+		cp := make([]string, len(v))
+		copy(cp, v)
+		cloned[k] = cp
+	}
+	return cloned
 }
 
 func HTTPGet(client *http.Client, url string) (*http.Response, error) {
@@ -53,7 +67,7 @@ func HTTPGet(client *http.Client, url string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header = headers
+	req.Header = cloneHeader(headers)
 	return client.Do(req)
 }
 

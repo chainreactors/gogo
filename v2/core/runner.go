@@ -1,19 +1,18 @@
 package core
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/chainreactors/fingers/fingers"
-	. "github.com/chainreactors/gogo/v2/engine"
 	"github.com/chainreactors/logs"
-	"github.com/chainreactors/proxyclient"
 	"github.com/chainreactors/utils"
 	"github.com/chainreactors/utils/encode"
 	"github.com/chainreactors/utils/fileutils"
@@ -40,32 +39,78 @@ type Runner struct {
 	AdvanceOption `group:"Advance Options"`
 	ConfigOption  `group:"Configuration Options"`
 
-	start  time.Time
-	Config Config
+	DisableSignalHook bool
+	DisableLogFile    bool
+
+	start    time.Time
+	out      io.Writer
+	logger   *logs.Logger
+	ctx      context.Context
+	embedded bool
+	Config   Config
+}
+
+func (r *Runner) outputWriter() io.Writer {
+	if r.out != nil {
+		return r.out
+	}
+	return os.Stdout
+}
+
+func (r *Runner) getLogger() *logs.Logger {
+	if r.logger != nil {
+		return r.logger
+	}
+	return logs.Log
 }
 
 func (r *Runner) Prepare() (bool, error) {
-	// 初始化日志工具
-	if r.Quiet {
-		logs.Log = logs.NewLogger(0)
-		logs.Log.SetQuiet(true)
-	} else {
-		if r.Debug {
-			logs.Log.SetLevel(logs.DebugLevel)
+	if r.embedded {
+		if r.logger == nil {
+			r.logger = logs.NewLogger(logs.WarnLevel)
+			r.logger.SetOutput(r.outputWriter())
 		}
-		logs.Log.SetFile(logFile)
-		logs.Log.Init()
+		if r.Quiet {
+			r.logger.SetLevel(0)
+			r.logger.SetQuiet(true)
+		} else {
+			if r.Debug {
+				r.logger.SetLevel(logs.DebugLevel)
+			}
+			if !r.DisableLogFile {
+				r.logger.SetFile(logFile)
+				r.logger.Init()
+			}
+		}
+	} else {
+		if r.Quiet {
+			logger := logs.NewLogger(0)
+			logger.SetQuiet(true)
+			logs.Log = logger
+			r.logger = logger
+		} else {
+			logger := r.getLogger()
+			if r.Debug {
+				logger.SetLevel(logs.DebugLevel)
+			}
+			if !r.DisableLogFile {
+				logger.SetFile(logFile)
+				logger.Init()
+			}
+			r.logger = logger
+		}
 	}
 
-	ExecuterOptions.Options.Timeout = r.Delay + r.HttpsDelay
-	HttpTimeout = time.Duration(r.Delay+r.HttpsDelay) * time.Second
-	Opt.PluginDebug = r.PluginDebug
-	parsers.NoGuess = r.NoGuess
-	fileutils.Key = []byte(r.Key)
+	if !r.embedded {
+		ExecuterOptions.Options.Timeout = r.Delay + r.HttpsDelay
+		HttpTimeout = time.Duration(r.Delay+r.HttpsDelay) * time.Second
+		Opt.PluginDebug = r.PluginDebug
+		parsers.NoGuess = r.NoGuess
+		fileutils.Key = []byte(r.Key)
+	}
 
-	// 一些特殊的分支, 这些分支将会直接退出程序
 	if r.Ver {
-		fmt.Println(ver)
+		fmt.Fprintln(r.outputWriter(), ver)
 		return false, nil
 	}
 
@@ -94,48 +139,44 @@ func (r *Runner) Prepare() (bool, error) {
 		} else if r.FileOutputf != Default {
 			formatOut = r.FileOutputf
 		} else {
-			// 根据文件后缀自动识别格式
 			autoFormat := getFormatByFileExtension(r.Config.Filename)
 			switch autoFormat {
-			case "csv", "json":
+			case "csv", "json", "jl":
 				formatOut = autoFormat
 			default:
 				formatOut = "color"
 			}
 		}
-		if err := FormatOutput(r.FormatterFilename, r.Config.Filename, formatOut, r.Config.Filenamef, r.Config.OutputDelimiter, r.Filters, r.FilterOr); err != nil {
+		if err := formatOutputWithKey(r.outputWriter(), r.FormatterFilename, r.Config.Filename, formatOut, r.Config.Filenamef, r.Config.OutputDelimiter, r.Filters, r.FilterOr, r.Config.EffectiveKey()); err != nil {
 			return false, err
 		}
 		return false, nil
 	}
-	// 输出 Config
 	if r.Printer != "" {
-		printConfigs(r.Printer)
+		printConfigsTo(r.outputWriter(), r.Printer)
 		return false, nil
 	}
 
 	if len(r.Proxy) != 0 {
+		logger := r.getLogger()
 		var proxies []*url.URL
 		for _, u := range r.Proxy {
 			uri, err := url.Parse(u)
 			if err != nil {
-				logs.Log.Warnf("parse proxy error %s, skip proxy!", err.Error())
+				logger.Warnf("parse proxy error %s, skip proxy!", err.Error())
 			} else {
 				proxies = append(proxies, uri)
 			}
 		}
-		dialer, err := proxyclient.NewClientChain(proxies)
-		if err != nil {
-			logs.Log.Warnf("parse proxy error %s, skip proxy!", err.Error())
-		} else {
-			// 1) per-instance：socket/http 扫描经本 Runner 的 RunnerOption dialer。
-			configureRunnerProxy(r.Config.RunnerOpt, dialer.DialContext)
-			// 2) CLI 进程全局：gogo CLI 的 neutron 模板编译进全局 pkg.TemplateMap，
-			//    其 client 在编译期由 pkg.ExecuterOptions 烘焙，故需在此设置全局
-			//    dialer。这是 CLI 单进程单次运行的全局；并发多 Runner 不适用此路径
-			//    （SDK 不走 CLI Runner，neutron 代理由 neutron 引擎 Config 决定）。
-			if ExecuterOptions != nil && ExecuterOptions.Options != nil {
-				ExecuterOptions.Options.DialContext = dialer.DialContext
+		if len(proxies) > 0 {
+			dialContext, err := buildProxyDialer(proxies)
+			if err != nil {
+				logger.Warnf("parse proxy error %s, skip proxy!", err.Error())
+			} else {
+				configureRunnerProxy(r.Config.Context(), r.Config.RunnerOpt, dialContext)
+				if !r.embedded && ExecuterOptions != nil && ExecuterOptions.Options != nil {
+					ExecuterOptions.Options.DialContext = dialContext
+				}
 			}
 		}
 	}
@@ -147,7 +188,6 @@ func (r *Runner) Init() error {
 		return err
 	}
 
-	// CLI-specific overrides: reload from explicit file paths if provided.
 	if r.PortConfig != "" {
 		if err := LoadPortConfig(r.PortConfig); err != nil {
 			return fmt.Errorf("load port config failed, %v", err)
@@ -171,7 +211,7 @@ func (r *Runner) Init() error {
 		}
 	}
 
-	if r.AttackType != "" {
+	if !r.embedded && r.AttackType != "" {
 		ExecuterOptions.Options.AttackType = r.AttackType
 	}
 	if r.ExploitFile != "" {
@@ -181,14 +221,23 @@ func (r *Runner) Init() error {
 	}
 
 	if r.Opsec {
-		fingers.OPSEC = true
 		r.Config.RunnerOpt.Opsec = true
-		ExecuterOptions.Options.Opsec = true
+		if !r.embedded {
+			fingers.OPSEC = true
+			ExecuterOptions.Options.Opsec = true
+		}
 	}
 	return nil
 }
 
 func (r *Runner) PrepareConfig() {
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = r.Config.Ctx
+	}
+	stats := NewScanStats()
+	logger := r.getLogger()
+
 	r.Config = Config{
 		GOGOConfig: &parsers.GOGOConfig{
 			IP:        r.IP,
@@ -206,34 +255,45 @@ func (r *Runner) PrepareConfig() {
 			VersionLevel: setVersionLevel(r.Verbose),
 			Exploit:      setExploit(r.ExploitName, r.Exploit),
 			Debug:        r.Debug,
+			PluginDebug:  r.PluginDebug,
 			Opsec:        r.Opsec,
-			//SuffixStr:  r.SuffixStr,
+			Ctx:          ctx,
+			Logger:       logger,
+			Stats:        stats,
 		},
-		IsListInput:     r.IsListInput,
-		IsJsonInput:     r.IsJsonInput,
-		PortProbe:       r.PortProbe,
-		IpProbe:         r.IpProbe,
-		NoSpray:         r.NoSpray,
-		Filename:        r.Filename,
-		FilePath:        r.FilePath,
-		Compress:        !r.Compress,
-		Tee:             r.Tee,
-		Filters:         r.Filters,
-		FilterOr:        r.FilterOr,
-		OutputDelimiter: r.OutputDelimiter,
+		IsListInput:       r.IsListInput,
+		IsJsonInput:       r.IsJsonInput,
+		PortProbe:         r.PortProbe,
+		IpProbe:           r.IpProbe,
+		NoSpray:           r.NoSpray,
+		Filename:          r.Filename,
+		FilePath:          r.FilePath,
+		Compress:          !r.Compress,
+		Tee:               r.Tee,
+		Filters:           r.Filters,
+		FilterOr:          r.FilterOr,
+		OutputDelimiter:   r.OutputDelimiter,
+		DisableSignalHook: r.DisableSignalHook,
+		Embedded:          r.embedded,
+		Key:               []byte(r.Key),
+		Logger:            logger,
+		Stats:             stats,
+		Ctx:               ctx,
 	}
 
 	if r.FileOutputf == Default {
-		// 根据文件后缀自动识别格式
 		autoFormat := getFormatByFileExtension(r.Filename)
 		if autoFormat == "dat" {
-			r.Config.FileOutputf = "jl" // dat格式默认使用jsonlines
+			r.Config.FileOutputf = "jl"
 		} else {
 			r.Config.Compress = false
 			r.Config.FileOutputf = autoFormat
 		}
 	} else {
 		r.Config.FileOutputf = r.FileOutputf
+		if !r.AutoFile && !r.HiddenFile && isPlaintextFileExtension(r.Filename) {
+			r.Config.Compress = false
+		}
 	}
 
 	if r.Outputf == Default {
@@ -265,7 +325,6 @@ func (r *Runner) PrepareConfig() {
 	if r.Ping {
 		r.Config.AliveSprayMod = append(r.Config.AliveSprayMod, "icmp")
 	}
-
 }
 
 func (r *Runner) Run() error {
@@ -321,9 +380,13 @@ func (r *Runner) Run() error {
 
 func (r *Runner) runWithCMD() error {
 	config := r.Config
+	if config.Ctx != nil && config.RunnerOpt != nil && config.RunnerOpt.Ctx == nil {
+		config.RunnerOpt.Ctx = config.Ctx
+	}
+	logger := config.GetLogger()
 
 	if config.Filename != "" {
-		logs.Log.Warn("The result file has been specified, other files will not be created.")
+		logger.Warn("The result file has been specified, other files will not be created.")
 	}
 
 	if config.Filename == "" && config.IsBSmart() {
@@ -344,27 +407,46 @@ func (r *Runner) runWithCMD() error {
 	if err != nil {
 		return err
 	}
-	RunTask(*preparedConfig) // 运行
-	r.Close(&config)
+	defer r.Close(&config)
+	RunTask(*preparedConfig)
 	return nil
 }
 
 func (r *Runner) runWithWorkFlow(workflowMap WorkflowMap) error {
+	logger := r.getLogger()
 	if workflows := workflowMap.Choice(r.WorkFlowName); len(workflows) > 0 {
 		for _, workflow := range workflows {
 			if r.Config.Context().Err() != nil {
 				break
 			}
-			logs.Log.Important("workflow " + workflow.Name + " starting")
+			logger.Important("workflow " + workflow.Name + " starting")
 			config := workflow.PrepareConfig(r.Config)
 			config.Ctx = r.Config.Ctx
+			stepStats := NewScanStats()
+			config.Stats = stepStats
+			if r.Config.RunnerOpt != nil {
+				optCopy := *r.Config.RunnerOpt
+				optCopy.Ctx = r.Config.Ctx
+				optCopy.Stats = stepStats
+				if r.Verbose != nil {
+					optCopy.VersionLevel = setVersionLevel(r.Verbose)
+				} else {
+					optCopy.VersionLevel = workflow.Verbose
+				}
+				if r.Config.RunnerOpt.Exploit != "none" {
+					optCopy.Exploit = setExploit(r.ExploitName, r.Exploit)
+				} else {
+					optCopy.Exploit = workflow.Exploit
+				}
+				config.RunnerOpt = &optCopy
+			}
 
 			if config.Mod == SUPERSMARTB {
 				config.FileOutputf = SUPERSMARTB
 			}
 
 			if config.Filename != "" {
-				logs.Log.Warn("The result file has been specified, other files will not be created.")
+				logger.Warn("The result file has been specified, other files will not be created.")
 			}
 
 			if config.Filename == "" && config.IsBSmart() {
@@ -380,24 +462,14 @@ func (r *Runner) runWithWorkFlow(workflowMap WorkflowMap) error {
 				config.Filename = GetFilename(config, config.FileOutputf)
 			}
 
-			if r.Verbose != nil {
-				r.Config.RunnerOpt.VersionLevel = setVersionLevel(r.Verbose)
-			} else {
-				r.Config.RunnerOpt.VersionLevel = workflow.Verbose
-			}
-
-			if r.Config.RunnerOpt.Exploit != "none" {
-				r.Config.RunnerOpt.Exploit = setExploit(r.ExploitName, r.Exploit)
-			} else {
-				r.Config.RunnerOpt.Exploit = workflow.Exploit
-			}
-
 			preparedConfig, err := InitConfig(config)
 			if err != nil {
 				return err
 			}
-			RunTask(*preparedConfig) // 运行
-			r.Close(config)
+			func() {
+				defer r.Close(config)
+				RunTask(*preparedConfig)
+			}()
 		}
 	} else {
 		return fmt.Errorf("not found workflow %s", r.WorkFlowName)
@@ -406,7 +478,7 @@ func (r *Runner) runWithWorkFlow(workflowMap WorkflowMap) error {
 }
 
 func (r *Runner) Close(config *Config) {
-	config.Close() // 关闭result与extract写入管道
+	config.Close()
 
 	if r.HiddenFile {
 		iutils.Chtime(config.Filename)
@@ -418,39 +490,62 @@ func (r *Runner) Close(config *Config) {
 		}
 	}
 
-	// 任务统计
-	logs.Log.Importantf("Alived: %d, Total: %d", atomic.LoadInt32(&Opt.AliveSum), atomic.LoadInt32(&RunSum))
-	logs.Log.Important("Time consuming: " + time.Since(r.start).String())
+	logger := config.GetLogger()
+	aliveSum := loadAliveSum(config)
+	runSum := loadRunSum(config)
+	logger.Importantf("Alived: %d, Total: %d", aliveSum, runSum)
 
-	// 输出文件名
+	if stats := config.EffectiveStats(); stats != nil {
+		proxyErrs := stats.LoadProxyErr()
+		dialFails := stats.LoadDialFail()
+		hasProxy := config.RunnerOpt != nil && config.RunnerOpt.HasProxy()
+		if hasProxy && proxyErrs > 0 {
+			sample := stats.ProxySampleError()
+			if aliveSum == 0 || (runSum > 0 && proxyErrs*2 >= runSum) {
+				logger.Warnf("Proxy dial failures: %d/%d probes failed via proxy (dial failed: %d, alived: %d, sample: %s); check proxy connectivity or lower -t threads", proxyErrs, runSum, dialFails, aliveSum, sample)
+			} else {
+				logger.Warnf("Proxy dial failures detected: %d/%d (alived: %d, sample: %s)", proxyErrs, runSum, aliveSum, sample)
+			}
+		}
+	}
+
+	logger.Important("Time consuming: " + time.Since(r.start).String())
+
 	if config.File != nil && config.File.IsInitialized() {
-		logs.Log.Important("Results: " + config.Filename)
+		logger.Important("Results: " + config.Filename)
 	}
 	if config.SmartBFile != nil && config.SmartBFile.IsInitialized() {
-		logs.Log.Important("B CIDRs result: " + config.SmartBFilename)
+		logger.Important("B CIDRs result: " + config.SmartBFilename)
 	}
 	if config.SmartCFile != nil && config.SmartCFile.IsInitialized() {
-		logs.Log.Important("c CIDRs result: " + config.SmartCFilename)
+		logger.Important("c CIDRs result: " + config.SmartCFilename)
 	}
 	if config.AliveFile != nil && config.AliveFile.IsInitialized() {
-		logs.Log.Important("Alived result: " + config.AlivedFilename)
+		logger.Important("Alived result: " + config.AlivedFilename)
 	}
 	if fileutils.IsExist(config.Filename + "_extract") {
-		logs.Log.Important("extractor result: " + config.Filename + "_extract")
+		logger.Important("extractor result: " + config.Filename + "_extract")
 	}
 }
 
 func printConfigs(t string) {
+	printConfigsTo(os.Stdout, t)
+}
+
+func printConfigsTo(w io.Writer, t string) {
+	if w == nil {
+		w = os.Stdout
+	}
 	if t == "port" {
-		Printportconfig()
+		PrintportconfigTo(w)
 	} else if t == "neutron" || t == "nuclei" {
-		PrintNeutronPoc()
+		PrintNeutronPocTo(w)
 	} else if t == "workflow" {
-		PrintWorkflow()
+		PrintWorkflowTo(w)
 	} else if t == "extract" {
-		PrintExtract()
+		PrintExtractTo(w)
 	} else {
-		fmt.Println("choice port|workflow|neutron|extract")
+		fmt.Fprintln(w, "choice port|workflow|neutron|extract")
 	}
 }
 
@@ -499,11 +594,9 @@ func setExploit(name string, enable bool) string {
 	return "none"
 }
 
-// getFormatByFileExtension 根据文件扩展名自动识别输出格式
-// 支持的格式: txt, csv, json, dat(默认)
 func getFormatByFileExtension(filename string) string {
 	if filename == "" {
-		return "dat" // 默认格式
+		return "dat"
 	}
 
 	ext := strings.ToLower(filepath.Ext(filename))
@@ -512,11 +605,20 @@ func getFormatByFileExtension(filename string) string {
 		return "full"
 	case ".csv":
 		return "csv"
-	case ".json":
+	case ".json", ".jsonl", ".ndjson":
 		return "jl"
 	case ".dat":
 		return "dat"
 	default:
-		return "dat" // 默认格式
+		return "dat"
+	}
+}
+
+func isPlaintextFileExtension(filename string) bool {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".json", ".jsonl", ".ndjson", ".txt", ".csv":
+		return true
+	default:
+		return false
 	}
 }

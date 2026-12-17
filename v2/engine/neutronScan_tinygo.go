@@ -9,7 +9,6 @@ import (
 
 	"github.com/chainreactors/fingers/common"
 	. "github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/neutron/templates"
 	"github.com/chainreactors/utils/parsers"
 )
@@ -17,18 +16,18 @@ import (
 func NeutronScan(opt *RunnerOption, target string, result *Result) {
 	if opt.Exploit != "none" {
 		if opt.Exploit != "auto" {
-			executeTemplates(result, strings.Split(opt.Exploit, ","), target)
+			executeTemplates(opt, result, strings.Split(opt.Exploit, ","), target)
 		} else {
 			pocs := result.Frameworks.GetNames()
 			if result.IsHttp {
 				pocs = append(pocs, "http")
 			}
-			executeTemplates(result, pocs, target)
+			executeTemplates(opt, result, pocs, target)
 		}
 	}
 }
 
-func executeTemplates(result *Result, pocs []string, target string) {
+func executeTemplates(opt *RunnerOption, result *Result, pocs []string, target string) {
 	var vulns []*common.Vuln
 
 	index := make(map[string]*templates.Template)
@@ -39,10 +38,10 @@ func executeTemplates(result *Result, pocs []string, target string) {
 		if !ok {
 			return nil
 		}
-		logs.Log.Debugf("neutron scan %s with %s", target, id)
+		opt.GetLogger().Debugf("neutron scan %s with %s", target, id)
 		res, err := tmpl.Execute(target, nil)
 		if err != nil || res == nil {
-			logs.Log.Debugf("neutron scan %s with %s error: %v", target, id, err)
+			opt.GetLogger().Debugf("neutron scan %s with %s error: %v", target, id, err)
 			return nil
 		}
 		for name, extract := range res.ExtractsByName() {

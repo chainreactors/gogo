@@ -13,9 +13,10 @@ var oxid2 = pkg.Decode("YmVgYBZgYGCQYGBgYGSAAVYGAAAAAP//")
 func OXIDScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	result.Port = "135"
 	target := result.GetTarget()
-	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
 		result.Error = err.Error()
+		opt.RecordDialError(err)
 		return
 	}
 	defer conn.Close()

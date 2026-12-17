@@ -97,6 +97,13 @@ type Config struct {
 	OutputFilters   [][]string          `json:"-"`
 	ResultCallback  func(*Result)       `json:"-"`
 
+	DisableSignalHook bool         `json:"-"`
+	Embedded          bool         `json:"-"`
+	Key               []byte       `json:"-"`
+	Logger            *logs.Logger `json:"-"`
+	Stats             *ScanStats   `json:"-"`
+	signalStop        func()       `json:"-"`
+
 	Ctx context.Context `json:"-"`
 }
 
@@ -105,6 +112,42 @@ func (config *Config) Context() context.Context {
 		return config.Ctx
 	}
 	return context.Background()
+}
+
+func (config *Config) GetLogger() *logs.Logger {
+	if config != nil && config.Logger != nil {
+		return config.Logger
+	}
+	if config != nil && config.RunnerOpt != nil && config.RunnerOpt.Logger != nil {
+		return config.RunnerOpt.Logger
+	}
+	return logs.Log
+}
+
+func (config *Config) EffectiveStats() *ScanStats {
+	if config == nil {
+		return nil
+	}
+	if config.Stats != nil {
+		return config.Stats
+	}
+	if config.RunnerOpt != nil && config.RunnerOpt.Stats != nil {
+		return config.RunnerOpt.Stats
+	}
+	return nil
+}
+
+func (config *Config) EffectiveKey() []byte {
+	if config != nil && (config.Embedded || len(config.Key) > 0) {
+		return config.Key
+	}
+	return fileutils.Key
+}
+
+func (config *Config) RecordAlive() {
+	if stats := config.EffectiveStats(); stats != nil {
+		stats.IncAlive()
+	}
 }
 
 func (config *Config) ToWorkflow() *Workflow {
@@ -150,10 +193,12 @@ func (config *Config) Validate() error {
 		"jsonlines", "jl", "zombie", "sc", "csv", "status", "os",
 	}
 
+	logger := config.GetLogger()
+
 	if config.FileOutputf != Default {
 		for _, form := range strings.Split(config.FileOutputf, ",") {
 			if !iutils.StringsContains(legalFormat, form) {
-				logs.Log.Warnf("illegal file output format: %s, Please use one or more of the following formats: %s", form, strings.Join(legalFormat, ", "))
+				logger.Warnf("illegal file output format: %s, Please use one or more of the following formats: %s", form, strings.Join(legalFormat, ", "))
 			}
 		}
 	}
@@ -161,25 +206,21 @@ func (config *Config) Validate() error {
 	if config.Outputf != "full" {
 		for _, form := range strings.Split(config.Outputf, ",") {
 			if !iutils.StringsContains(legalFormat, form) {
-				logs.Log.Warnf("illegal output format: %s, Please use one or more of the following formats: %s", form, strings.Join(legalFormat, ", "))
+				logger.Warnf("illegal output format: %s, Please use one or more of the following formats: %s", form, strings.Join(legalFormat, ", "))
 			}
 		}
 	}
 
 	if config.JsonFile != "" {
 		if config.Ports != "top1" {
-			logs.Log.Warn("json input can not config ports")
+			logger.Warn("json input can not config ports")
 		}
 		if config.Mod != Default {
-			logs.Log.Warn("input json can not config . Mod,default scanning")
+			logger.Warn("input json can not config . Mod,default scanning")
 		}
 	}
 
-	//if plugin.RunOpt.Delay <= 1 {
-	//	logs.Log.Warn("delay less than 1s, it may cause the target to miss the scan")
-	//}
-
-	if config.IP == "" && config.ListFile == "" && config.JsonFile == "" && !config.IsJsonInput && !config.IsListInput { // 一些导致报错的参数组合
+	if config.IP == "" && config.ListFile == "" && config.JsonFile == "" && !config.IsJsonInput && !config.IsListInput {
 		return errors.New("no any target, please set -ip or -l or -j or stdin")
 	}
 
@@ -188,15 +229,15 @@ func (config *Config) Validate() error {
 	}
 
 	if !HasPingPriv() && (strings.Contains(config.Ports, "icmp") || strings.Contains(config.Ports, "ping") || iutils.StringsContains(config.AliveSprayMod, "icmp")) {
-		logs.Log.Warn("current user is not root, icmp scan not work")
+		logger.Warn("current user is not root, icmp scan not work")
 	}
 
 	return nil
 }
 
 func (config *Config) InitIP() error {
+	logger := config.GetLogger()
 	config.HostsMap = make(map[string][]string)
-	// 优先处理ip
 	if config.IP != "" {
 		if strings.Contains(config.IP, ",") {
 			config.IPlist = strings.Split(config.IP, ",")
@@ -205,13 +246,12 @@ func (config *Config) InitIP() error {
 		}
 	}
 
-	// 如果输入的是文件,则格式化所有输入值.如果无有效ip
 	if config.IPlist != nil {
 		for _, ip := range config.IPlist {
 			var host string
 			cidr := utils.ParseCIDR(ip)
 			if cidr == nil {
-				logs.Log.Warnf("Parse IP %s Failed, skipped ", strings.TrimSpace(ip))
+				logger.Warnf("Parse IP %s Failed, skipped ", strings.TrimSpace(ip))
 				continue
 			}
 			config.CIDRs = append(config.CIDRs, cidr)
@@ -246,21 +286,23 @@ func (config *Config) ExcludeCIDRs(cidrs utils.CIDRs) utils.CIDRs {
 }
 func (config *Config) InitFile() error {
 	var err error
-	// 初始化res文件handler
+	logger := config.GetLogger()
+	key := config.EffectiveKey()
 	if config.Filename != "" {
 		if config.Tee {
-			logs.Log.SetClean(false)
+			logger.SetClean(false)
 		} else {
-			logs.Log.SetClean(true)
+			logger.SetClean(true)
 		}
 
-		// 创建output的filehandle
-		config.File, err = newFile(config.Filename, config.Compress)
+		config.File, err = newFile(config.Filename, config.Compress, key)
 		if err != nil {
 			return err
 		}
 
-		installFileSyncSignalHandler(config.File)
+		if !config.DisableSignalHook {
+			config.signalStop = installFileSyncSignalHandler(config.File)
+		}
 
 		if config.FileOutputf == "jl" || config.FileOutputf == "jsonlines" {
 			config.File.WriteLine(config.ToJson("scan"))
@@ -271,9 +313,8 @@ func (config *Config) InitFile() error {
 		}
 	}
 
-	// -af 参数下的启发式扫描结果file初始化
 	if config.SmartBFilename != "" {
-		config.SmartBFile, err = newFile(config.SmartBFilename, config.Compress)
+		config.SmartBFile, err = newFile(config.SmartBFilename, config.Compress, key)
 		if err != nil {
 			return err
 		}
@@ -281,7 +322,7 @@ func (config *Config) InitFile() error {
 	}
 
 	if config.SmartCFilename != "" {
-		config.SmartCFile, err = newFile(config.SmartCFilename, config.Compress)
+		config.SmartCFile, err = newFile(config.SmartCFilename, config.Compress, key)
 		if err != nil {
 			return err
 		}
@@ -289,7 +330,7 @@ func (config *Config) InitFile() error {
 	}
 
 	if config.AlivedFilename != "" {
-		config.AliveFile, err = newFile(config.AlivedFilename, config.Compress)
+		config.AliveFile, err = newFile(config.AlivedFilename, config.Compress, key)
 		if err != nil {
 			return err
 		}
@@ -300,6 +341,10 @@ func (config *Config) InitFile() error {
 }
 
 func (config *Config) Close() {
+	if config.signalStop != nil {
+		config.signalStop()
+		config.signalStop = nil
+	}
 	if config.File != nil {
 		config.File.Close()
 	}
@@ -392,7 +437,7 @@ func (config *Config) ToJson(json_type string) string {
 	config.JsonType = json_type
 	s, err := json.Marshal(config)
 	if err != nil {
-		logs.Log.Errorf("marshal config error: %s", err.Error())
+		config.GetLogger().Errorf("marshal config error: %s", err.Error())
 		return "{}"
 	}
 	return string(s)
@@ -415,14 +460,63 @@ type RunnerOption struct {
 	Delay        int
 	HttpsDelay   int
 	ScanFilters  [][]string
-	//SuffixStr    string
 	Debug        bool
-	Opsec        bool // enable opsec
+	PluginDebug  bool
+	Opsec        bool
 	ExcludeCIDRs utils.CIDRs
 
-	// 实例级 proxy 支持。为 nil 时表示不使用代理（直连），并回退到全局
-	// ProxyDialTimeout / DefaultTransport（保持 CLI 行为）。
-	// SDK 通过设置这两个字段实现 per-instance / per-task 代理控制。
 	ProxyDialTimeout func(network, address string, timeout time.Duration) (net.Conn, error)
 	ProxyDialContext func(ctx context.Context, network, address string) (net.Conn, error)
+
+	Ctx    context.Context
+	Logger *logs.Logger
+	Stats  *ScanStats
+}
+
+func (opt *RunnerOption) GetLogger() *logs.Logger {
+	if opt != nil && opt.Logger != nil {
+		return opt.Logger
+	}
+	return logs.Log
+}
+
+func (opt *RunnerOption) HasProxy() bool {
+	return opt != nil && (opt.ProxyDialTimeout != nil || opt.ProxyDialContext != nil)
+}
+
+func (opt *RunnerOption) RecordRun() {
+	if opt != nil && opt.Stats != nil {
+		opt.Stats.IncRun()
+	}
+}
+
+func (opt *RunnerOption) RecordAlive() {
+	if opt != nil && opt.Stats != nil {
+		opt.Stats.IncAlive()
+	}
+}
+
+func (opt *RunnerOption) RecordDialError(err error) {
+	if opt != nil && opt.Stats != nil {
+		opt.Stats.RecordDialError(err, opt.HasProxy())
+	}
+}
+
+func (opt *RunnerOption) SocketDialTimeout() func(network, address string, timeout time.Duration) (net.Conn, error) {
+	if opt == nil {
+		return nil
+	}
+	if opt.ProxyDialTimeout != nil {
+		return opt.ProxyDialTimeout
+	}
+	if opt.Ctx == nil || opt.Ctx.Done() == nil {
+		return nil
+	}
+	parentCtx := opt.Ctx
+	return func(network, address string, duration time.Duration) (net.Conn, error) {
+		dialCtx, cancel := context.WithTimeout(parentCtx, duration)
+		defer cancel()
+		var d net.Dialer
+		return d.DialContext(dialCtx, network, address)
+	}
 }

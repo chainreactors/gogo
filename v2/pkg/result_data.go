@@ -302,7 +302,11 @@ func parseConfig(line []byte) (*Config, error) {
 }
 
 func LoadResultFile(file io.Reader) interface{} {
-	content := fileutils.DecryptFile(file, fileutils.Key)
+	return LoadResultFileWithKey(file, fileutils.Key)
+}
+
+func LoadResultFileWithKey(file io.Reader, key []byte) interface{} {
+	content := fileutils.DecryptFile(file, key)
 	content = bytes.TrimSpace(content)
 
 	// 分割所有行

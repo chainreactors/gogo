@@ -2,7 +2,6 @@ package engine
 
 import (
 	"github.com/chainreactors/fingers/fingers"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils/httputils"
 
 	"github.com/chainreactors/gogo/v2/pkg"
@@ -15,11 +14,11 @@ func NotFoundScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	resp, err := conn.Get(url)
 
 	if err != nil {
-		logs.Log.Debugf("request 404page %s %s", url, err.Error())
+		opt.GetLogger().Debugf("request 404page %s %s", url, err.Error())
 		return
 	}
 
-	logs.Log.Debugf("request 404page %s %d", url, resp.StatusCode)
+	opt.GetLogger().Debugf("request 404page %s %d", url, resp.StatusCode)
 	if iutils.ToString(resp.StatusCode) == result.Status {
 		return
 	}

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/chainreactors/gogo/v2/pkg"
-	"github.com/chainreactors/logs"
 	"github.com/chainreactors/utils/iutils"
 )
 
@@ -18,13 +17,14 @@ func Dispatch(opt *pkg.RunnerOption, result *pkg.Result) {
 	defer func() {
 		result.Timing = int64(time.Since(timer) / time.Millisecond)
 		if err := recover(); err != nil {
-			logs.Log.Errorf("scan %s unexcept error, %v", result.GetTarget(), err)
+			opt.GetLogger().Errorf("scan %s unexcept error, %v", result.GetTarget(), err)
 			panic(err)
 		}
 	}()
 	atomic.AddInt32(&RunSum, 1)
+	opt.RecordRun()
 	if opt.ExcludeCIDRs != nil && opt.ExcludeCIDRs.ContainsString(result.Ip) {
-		logs.Log.Debug("exclude ip: " + result.Ip)
+		opt.GetLogger().Debug("exclude ip: " + result.Ip)
 		return
 	}
 	if result.Port == "137" || result.Port == "nbt" {

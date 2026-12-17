@@ -16,7 +16,10 @@ func init() {
 }
 
 func Gogo() {
-	err := core.RunWithArgs(context.Background(), os.Args[1:], core.RunOptions{})
+	err := core.RunWithArgs(context.Background(), os.Args[1:], core.RunOptions{
+		EnableSignalHook: true,
+		EnableLogFile:    true,
+	})
 	if err != nil {
 		if flagsErr, ok := err.(*flags.Error); !ok || flagsErr.Type != flags.ErrHelp {
 			fmt.Println(err.Error())

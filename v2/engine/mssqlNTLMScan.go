@@ -50,8 +50,9 @@ var sspiMessage = []byte{
 func MSSqlScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	result.Port = "1433"
 	target := result.GetTarget()
-	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
+		opt.RecordDialError(err)
 		return
 	}
 	_, err = conn.Request(prelogin, 4096)

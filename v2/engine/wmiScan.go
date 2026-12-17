@@ -13,8 +13,9 @@ var data = pkg.Decode("YmXgZhZgYGCoYNBgYGZgYNghsAPEZWAEY0aGBSAGAwPDAQjlBiJYYju6X
 func WMIScan(opt *pkg.RunnerOption, result *pkg.Result) {
 	result.Port = "135"
 	target := result.GetTarget()
-	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := pkg.NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
+		opt.RecordDialError(err)
 		return
 	}
 	defer conn.Close()

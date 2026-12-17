@@ -72,8 +72,9 @@ func SMBScan(opt *RunnerOption, result *Result) {
 
 func smb1Scan(opt *RunnerOption, target string) ([]byte, error) {
 	var err error
-	conn, err := NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
+		opt.RecordDialError(err)
 		return nil, errors.New("conn failed")
 	}
 	defer conn.Close()
@@ -84,10 +85,6 @@ func smb1Scan(opt *RunnerOption, target string) ([]byte, error) {
 	}
 
 	r2, err := conn.Request(v1d2, 4096)
-	//if err != nil || len(r2) < 47 {
-	//	return nil, err
-	//}
-	//gss_native := r2[47:]
 
 	off_ntlm := bytes.Index(r2, []byte("NTLMSSP"))
 	if off_ntlm != -1 {
@@ -98,7 +95,7 @@ func smb1Scan(opt *RunnerOption, target string) ([]byte, error) {
 
 func smb2Scan(opt *RunnerOption, target string) ([]byte, error) {
 	var err error
-	conn, err := NewSocketWithDialer("tcp", target, opt.Delay, opt.ProxyDialTimeout)
+	conn, err := NewSocketWithDialer("tcp", target, opt.Delay, opt.SocketDialTimeout())
 	if err != nil {
 		return nil, err
 	}
