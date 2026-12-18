@@ -1,6 +1,21 @@
 package core
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/chainreactors/gogo/v2/pkg"
+)
+
+func TestOutputJSONAppendsNewline(t *testing.T) {
+	res := pkg.NewResult("10.0.0.1", "80")
+	for _, format := range []string{"json", "j", "jl", "jsonlines"} {
+		got := output(res, format, "\t")
+		if !strings.HasSuffix(got, "\n") {
+			t.Fatalf("output(format=%q) = %q, want trailing newline", format, got)
+		}
+	}
+}
 
 func TestPrepareConfigKeepsNoScan(t *testing.T) {
 	runner := Runner{}
@@ -102,6 +117,22 @@ func TestPrepareConfigFileExtensionAndCompression(t *testing.T) {
 			hiddenFile:     true,
 			wantFormat:     "jl",
 			wantCompressed: true,
+		},
+		{
+			name:           "jsonl with explicit -O jl and --af stays plaintext",
+			filename:       "out.jsonl",
+			fileOutputf:    "jl",
+			autoFile:       true,
+			wantFormat:     "jl",
+			wantCompressed: false,
+		},
+		{
+			name:           "jsonl with explicit -O jl and --hf stays plaintext",
+			filename:       "out.jsonl",
+			fileOutputf:    "jl",
+			hiddenFile:     true,
+			wantFormat:     "jl",
+			wantCompressed: false,
 		},
 		{
 			name:           "extensionless file with -O jl keeps compression",

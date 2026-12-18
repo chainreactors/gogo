@@ -180,6 +180,18 @@ func (config *Config) ToWorkflow() *Workflow {
 	return workflow
 }
 
+func looksLikeFilePath(value string) bool {
+	if strings.ContainsAny(value, "/\\") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(strings.TrimSpace(value))) {
+	case ".jsonl", ".ndjson", ".json", ".txt", ".csv", ".dat", ".out", ".log":
+		return true
+	default:
+		return false
+	}
+}
+
 func (config *Config) Validate() error {
 	//if config.Filename != "" && files.IsExist(config.Filename) {
 	//	return fmt.Errorf("file %s already exist!", config.Filename)
@@ -198,6 +210,9 @@ func (config *Config) Validate() error {
 	if config.FileOutputf != Default {
 		for _, form := range strings.Split(config.FileOutputf, ",") {
 			if !iutils.StringsContains(legalFormat, form) {
+				if looksLikeFilePath(form) {
+					return fmt.Errorf("invalid file output format %q: looks like a file path; use -f %s -O jl to write results to a file", form, form)
+				}
 				logger.Warnf("illegal file output format: %s, Please use one or more of the following formats: %s", form, strings.Join(legalFormat, ", "))
 			}
 		}
@@ -206,6 +221,9 @@ func (config *Config) Validate() error {
 	if config.Outputf != "full" {
 		for _, form := range strings.Split(config.Outputf, ",") {
 			if !iutils.StringsContains(legalFormat, form) {
+				if looksLikeFilePath(form) {
+					return fmt.Errorf("invalid output format %q: looks like a file path; use -f %s -O jl to write results to a file", form, form)
+				}
 				logger.Warnf("illegal output format: %s, Please use one or more of the following formats: %s", form, strings.Join(legalFormat, ", "))
 			}
 		}

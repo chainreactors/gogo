@@ -58,7 +58,7 @@ func output(result *Result, outType, delimiter string) string {
 	case "color", "c":
 		out = result.ColorOutput()
 	case "json", "j":
-		out = result.JsonOutput()
+		out = result.JsonOutput() + "\n"
 	case "jsonlines", "jl":
 		out = result.JsonOutput() + "\n"
 	case "full":
