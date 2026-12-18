@@ -305,7 +305,7 @@ func (r *Runner) PrepareConfig() {
 		}
 	} else {
 		r.Config.FileOutputf = r.FileOutputf
-		if !r.AutoFile && !r.HiddenFile && isPlaintextFileExtension(r.Filename) {
+		if isPlaintextFileExtension(r.Filename) {
 			r.Config.Compress = false
 		}
 	}

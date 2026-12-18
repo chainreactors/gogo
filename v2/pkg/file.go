@@ -30,6 +30,9 @@ func newFile(filename string, compress bool, key []byte) (*fileutils.File, error
 	if err != nil {
 		return nil, err
 	}
+	if !compress {
+		file.SetBufferSize(1)
+	}
 
 	var cursor int
 	encKey := make([]byte, len(key))
